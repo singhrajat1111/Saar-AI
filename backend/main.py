@@ -92,7 +92,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse({"detail": "Internal error", "request_id": rid}, status_code=500)
 
 @app.get("/health")
-def health_check():
+async def health_check():
     return {"status": "ok", "service": "saar_ai_backend"}
 
 from app.api.endpoints import router as api_router

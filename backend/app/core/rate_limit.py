@@ -7,7 +7,7 @@ _r = aioredis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
 
 
 async def _hit(key: str, limit: int, window_s: int) -> None:
-    n = await _r.incr(key)
+    n = int(await _r.incr(key))
     if n == 1:
         await _r.expire(key, window_s)
     if n > limit:
