@@ -63,7 +63,7 @@ def broadcast_update(
     except Exception as e:
         logger.error("broadcast_publish_failed", error=str(e))
 
-def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None):
+def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None, use_ai: bool = True):
     """
     The Core Workflow Engine Pipeline.
     Chains the execution of all intelligent agents sequentially.
@@ -174,7 +174,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         
         # 5. LLM Prompting & Insight Generation
         broadcast_update(owner, "AI Insight Generation", "processing")
-        llm = LLMAgent(schema, eda, ml).execute()
+        llm = LLMAgent(schema, eda, ml, use_ai=use_ai).execute()
         if llm["status"] == "failed":
             broadcast_update(owner, "AI Insight Generation", "failed", llm.get("reason", ""))
             return llm

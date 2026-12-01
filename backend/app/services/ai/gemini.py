@@ -15,8 +15,11 @@ class GeminiProvider:
     def generate_explanation(self, prompt: str) -> str:
         try:
             logger.info("gemini_provider_call_start", model=self.model)
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
-            headers = {"Content-Type": "application/json"}
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            }
             payload = {
                 "contents": [
                     {
@@ -34,7 +37,7 @@ class GeminiProvider:
                 logger.info("gemini_provider_call_success")
                 return text.strip()
             else:
-                logger.warn("gemini_provider_api_error", status_code=response.status_code, body=response.text)
+                logger.warning("gemini_provider_api_error", status_code=response.status_code)
                 raise RuntimeError(f"Gemini API error: Status {response.status_code}")
         except Exception as e:
             logger.error("gemini_provider_exception", error=str(e))

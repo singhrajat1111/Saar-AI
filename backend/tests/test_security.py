@@ -128,3 +128,50 @@ def test_download_neutralizes_formulas(client, two_users):  # L1
     dl = client.get(f"/api/datasets/{ds}/download", headers=a)
     assert dl.status_code == 200
     assert b"'=HYPERLINK" in dl.content
+
+
+def test_llm_hygiene_and_prompt_sanitization(monkeypatch):  # M1, M3
+    from app.services.ai.prompt_builder import sanitize_payload, format_untrusted_data
+    from app.services.ai.gemini import GeminiProvider
+
+    monkeypatch.delenv("SEND_SAMPLE_VALUES", raising=False)
+    cleaned = sanitize_payload({"col": "val\x00\n", "top_values": ["secret_name"], "count": 5})
+    assert "top_values" not in cleaned
+    assert cleaned["col"] == "val  "
+    wrapped = format_untrusted_data({"col": "x"})
+    assert "<data>" in wrapped and "</data>" in wrapped
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        return FakeResp()
+
+    monkeypatch.setattr("requests.post", fake_post)
+    GeminiProvider("secret-api-key").generate_explanation("hello")
+    assert "secret-api-key" not in captured["url"]
+    assert captured["headers"].get("x-goog-api-key") == "secret-api-key"
+
+
+def test_upload_use_ai_opt_out(client, two_users, tiny_csv, monkeypatch):  # M3
+    called = []
+    monkeypatch.setattr(
+        "app.services.ai.gemini.GeminiProvider.generate_explanation",
+        lambda self, p: called.append(p) or "{}",
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+    a, _ = two_users
+    r = client.post(
+        "/api/upload",
+        files={"file": ("a.csv", tiny_csv, "text/csv")},
+        data={"use_ai": "false"},
+        headers=a,
+    )
+    assert r.status_code == 202
+    assert called == []

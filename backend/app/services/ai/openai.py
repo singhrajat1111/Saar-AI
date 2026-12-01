@@ -34,7 +34,7 @@ class OpenAIProvider:
                 logger.info("openai_provider_call_success")
                 return text.strip()
             else:
-                logger.warn("openai_provider_api_error", status_code=response.status_code, body=response.text)
+                logger.warning("openai_provider_api_error", status_code=response.status_code)
                 raise RuntimeError(f"OpenAI API error: Status {response.status_code}")
         except Exception as e:
             logger.error("openai_provider_exception", error=str(e))

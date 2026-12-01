@@ -16,10 +16,11 @@ class LLMAgent:
       - LLM Mode: Connects via REST to Gemini/OpenAI to generate natural language narratives.
     """
     
-    def __init__(self, schema_data: Dict[str, Any], eda_data: Dict[str, Any], ml_data: Dict[str, Any]):
+    def __init__(self, schema_data: Dict[str, Any], eda_data: Dict[str, Any], ml_data: Dict[str, Any], use_ai: bool = True):
         self.schema = schema_data.get("schema", []) if isinstance(schema_data, dict) else schema_data
         self.eda = eda_data
         self.ml = ml_data
+        self.use_ai = use_ai
 
     def _calculate_quality_score(self) -> Dict[str, Any]:
         """
@@ -357,7 +358,11 @@ class LLMAgent:
         # 1. Compute high-quality Python rule-based insights first (Ground Truth)
         rules_insights = self.generate_rule_based_insights()
         
-        # 2. Check if API keys are set for narrative enhancement
+        # 2. Check if AI narration is enabled and API keys are set
+        if not self.use_ai:
+            logger.info("llm_agent_rule_mode", reason="AI narration opted out by user. Using local rule-based engine.")
+            return rules_insights
+
         gemini_key = os.getenv("GEMINI_API_KEY")
         openai_key = os.getenv("OPENAI_API_KEY")
         
@@ -365,7 +370,11 @@ class LLMAgent:
             logger.info("llm_agent_rule_mode", reason="No API keys present. Using local rule-based engine.")
             return rules_insights
             
-        # Format the context for LLM
+        # Format and sanitize the context for LLM
+        from app.services.ai.prompt_builder import format_untrusted_data
+        from app.services.ai.gemini import GeminiProvider
+        from app.services.ai.openai import OpenAIProvider
+
         context = {
             "schema_overview": self.schema,
             "quality_overview": self.eda.get("quality", {}),
@@ -394,82 +403,18 @@ Your response MUST be strict JSON in this format:
 }
 Every insight must match the mathematical reality in the context. Do not make up any numbers or columns. Keep the tone professional, precise, and executive-ready.
 """
-
-        # Try Gemini API if key is present
-        if gemini_key:
-            try:
-                logger.info("llm_agent_calling_gemini")
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
-                headers = {"Content-Type": "application/json"}
-                payload = {
-                    "contents": [
-                        {
-                            "parts": [
-                                {"text": f"{system_prompt}\n\nContext Data JSON:\n{json.dumps(context)}"}
-                            ]
-                        }
-                    ],
-                    "generationConfig": {
-                        "responseMimeType": "application/json"
-                    }
-                }
-                
-                response = requests.post(url, headers=headers, json=payload, timeout=15)
-                if response.status_code == 200:
-                    resp_json = response.json()
-                    # Extract the JSON text content
-                    text_content = resp_json["candidates"][0]["content"]["parts"][0]["text"]
-                    cleaned_content = json.loads(text_content.strip())
-                    
-                    # Merge quality score from rule-based calculation
-                    rules_insights["executive_summary"] = cleaned_content.get("executive_summary", rules_insights["executive_summary"])
-                    rules_insights["key_findings"] = cleaned_content.get("key_findings", rules_insights["key_findings"])
-                    rules_insights["risks"] = cleaned_content.get("risks", rules_insights["risks"])
-                    rules_insights["opportunities"] = cleaned_content.get("opportunities", rules_insights["opportunities"])
-                    
-                    logger.info("llm_agent_gemini_success")
-                    return rules_insights
-                else:
-                    logger.warn("gemini_api_returned_error", status_code=response.status_code, body=response.text)
-            except Exception as e:
-                logger.error("gemini_call_failed", error=str(e))
-                
-        # Try OpenAI API if key is present
-        elif openai_key:
-            try:
-                logger.info("llm_agent_calling_openai")
-                url = "https://api.openai.com/v1/chat/completions"
-                headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {openai_key}"
-                }
-                payload = {
-                    "model": "gpt-4o-mini",
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": f"Context Data JSON:\n{json.dumps(context)}"}
-                    ]
-                }
-                response = requests.post(url, headers=headers, json=payload, timeout=15)
-                if response.status_code == 200:
-                    resp_json = response.json()
-                    text_content = resp_json["choices"][0]["message"]["content"]
-                    cleaned_content = json.loads(text_content.strip())
-                    
-                    # Merge quality score from rule-based calculation
-                    rules_insights["executive_summary"] = cleaned_content.get("executive_summary", rules_insights["executive_summary"])
-                    rules_insights["key_findings"] = cleaned_content.get("key_findings", rules_insights["key_findings"])
-                    rules_insights["risks"] = cleaned_content.get("risks", rules_insights["risks"])
-                    rules_insights["opportunities"] = cleaned_content.get("opportunities", rules_insights["opportunities"])
-                    
-                    logger.info("llm_agent_openai_success")
-                    return rules_insights
-                else:
-                    logger.warn("openai_api_returned_error", status_code=response.status_code, body=response.text)
-            except Exception as e:
-                logger.error("openai_call_failed", error=str(e))
-
-        # Fallback if both failed or not set
-        logger.info("llm_agent_fallback_to_rules")
-        return rules_insights
+        full_prompt = f"{system_prompt}\n\n{format_untrusted_data(context)}"
+        provider = GeminiProvider(gemini_key) if gemini_key else OpenAIProvider(openai_key)
+        try:
+            text_content = provider.generate_explanation(full_prompt)
+            if text_content.startswith("```"):
+                text_content = text_content.strip("`").lstrip("json").strip()
+            cleaned_content = json.loads(text_content.strip())
+            rules_insights["executive_summary"] = cleaned_content.get("executive_summary", rules_insights["executive_summary"])
+            rules_insights["key_findings"] = cleaned_content.get("key_findings", rules_insights["key_findings"])
+            rules_insights["risks"] = cleaned_content.get("risks", rules_insights["risks"])
+            rules_insights["opportunities"] = cleaned_content.get("opportunities", rules_insights["opportunities"])
+            return rules_insights
+        except Exception as e:
+            logger.error("llm_provider_call_failed", error=str(e))
+            return rules_insights

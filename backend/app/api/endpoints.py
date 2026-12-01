@@ -6,7 +6,7 @@ import structlog
 import asyncio
 import json
 from typing import Dict, List, Any, Literal
-from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 import pandas as pd
@@ -62,9 +62,9 @@ _JOBS = threading.BoundedSemaphore(int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 TMP_DIR = "/tmp/saar_ai_uploads"
 
 
-def _run_job(path: str, owner: str, dataset_id: str) -> None:
+def _run_job(path: str, owner: str, dataset_id: str, use_ai: bool = True) -> None:
     with _JOBS:
-        process_dataset(path, owner, dataset_id)
+        process_dataset(path, owner, dataset_id, use_ai=use_ai)
 
 
 class CleanOp(BaseModel):
@@ -90,6 +90,7 @@ async def create_session():
 async def upload_dataset(
     background: BackgroundTasks,
     file: UploadFile = File(...),
+    use_ai: bool = Form(default=True),
     owner: str = Depends(current_owner),
 ):
     """
@@ -121,7 +122,7 @@ async def upload_dataset(
     if not dataset:
         raise HTTPException(status_code=500, detail="Failed to register dataset.")
 
-    background.add_task(_run_job, dataset["file_path"], owner, dataset_id)
+    background.add_task(_run_job, dataset["file_path"], owner, dataset_id, use_ai)
     return {"status": "processing", "dataset_id": dataset_id, "filename": display}
 
 @router.get("/datasets")

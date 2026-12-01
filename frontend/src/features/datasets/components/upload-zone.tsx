@@ -19,6 +19,7 @@ export function UploadZone() {
     reset,
   } = useDatasetStore();
   const [error, setError] = useState<string | null>(null);
+  const [useAi, setUseAi] = useState(true);
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
     if (acceptedFiles.length === 0) return;
@@ -37,6 +38,7 @@ export function UploadZone() {
 
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("use_ai", String(useAi));
 
     try {
       const token = await getSessionToken();
@@ -86,7 +88,7 @@ export function UploadZone() {
       setError("Failed to upload file. Ensure backend is running.");
       setUploading(false);
     }
-  }, [reset, setUploadProgress, setUploading, setDatasetId, setPendingResult, setValidationError]);
+  }, [reset, setUploadProgress, setUploading, setDatasetId, setPendingResult, setValidationError, useAi]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ 
     onDrop,
@@ -135,7 +137,16 @@ export function UploadZone() {
           {error}
         </p>
       )}
-      <p className="mt-4 text-xs text-muted-foreground text-center">
+      <label className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={useAi}
+          onChange={(e) => setUseAi(e.target.checked)}
+          className="rounded border-border"
+        />
+        <span>Use AI narration (sends summary statistics to Google/OpenAI; raw rows are not sent)</span>
+      </label>
+      <p className="mt-2 text-xs text-muted-foreground text-center">
         Uploaded datasets are isolated to your session and automatically deleted after 24 hours.
       </p>
     </div>
