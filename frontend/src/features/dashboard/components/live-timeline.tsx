@@ -19,7 +19,7 @@ import { authedFetch, getSessionToken } from "@/lib/session";
 export function LiveTimeline() {
   const {
     timeline,
-    pendingResult,
+    datasetId,
     validationError,
     updateTimeline,
     setDatasetResults,
@@ -27,8 +27,7 @@ export function LiveTimeline() {
     setValidationError,
     reset,
   } = useDatasetStore();
-  const replayStartedRef = useRef(false);
-  const replayCancelledRef = useRef(false);
+  const completedRef = useRef(false);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -66,13 +65,16 @@ export function LiveTimeline() {
                 });
               }
             } else if (data.type === "workflow_complete") {
+              completedRef.current = true;
               if (data.results) {
                 setDatasetResults(data.results);
+                setUploading(false);
               } else if (data.dataset_id) {
                 const res = await authedFetch(`/api/datasets/${data.dataset_id}`);
                 if (res.ok) {
                   setDatasetResults(await res.json());
                 }
+                setUploading(false);
               }
             }
           } catch (err) {
@@ -90,25 +92,17 @@ export function LiveTimeline() {
       cancelled = true;
       ws?.close();
     };
-  }, [updateTimeline, setDatasetResults, setValidationError]);
+  }, [updateTimeline, setDatasetResults, setUploading, setValidationError]);
 
   // ── FAILURE DETECTION (reactive) ──────────────────────────────────────
-  // Runs whenever validationError changes. The upload-zone response handler
-  // or the WebSocket onmessage handler sets validationError *after* mount.
-  // This effect must cancel any in-progress success replay and mark the
-  // timeline accordingly.
   useEffect(() => {
     if (!validationError) return;
-
-    replayCancelledRef.current = true;
 
     const failedStepName =
       STEP_FOR_FAILED[validationError.failed_step || "validation"] || "Validation";
 
     updateTimeline(failedStepName, "failed", validationError.message, validationError.raw);
 
-    // Read the latest timeline snapshot from the store so we can mark every
-    // step after the failure as "skipped".
     const snap = useDatasetStore.getState().timeline;
     const failedIdx = snap.findIndex((s) => s.name === failedStepName);
     for (let i = failedIdx + 1; i < snap.length; i++) {
@@ -118,67 +112,44 @@ export function LiveTimeline() {
     }
   }, [validationError, updateTimeline]);
 
-  // ── SUCCESS ANIMATION (one-shot) ──────────────────────────────────────
-  // Runs once on mount. If validationError was already set at mount time
-  // (unlikely but possible), we bail immediately. Otherwise we animate each
-  // pipeline step with staggered delays. The async loop checks
-  // replayCancelledRef.current on every iteration so the failure useEffect
-  // above can abort it at any point.
+  // ── POLLING FALLBACK ──────────────────────────────────────────────────
+  // Polls GET /api/datasets/{id} every 2s in case WebSocket events are missed.
   useEffect(() => {
-    if (replayStartedRef.current) return;
-    if (timeline.length === 0) return;
-    if (validationError) return;
-
-    replayStartedRef.current = true;
-
-    const allCompleted = timeline.every((s) => s.status === "completed");
-    if (allCompleted) return;
-
-    const stepDelays = [350, 450, 500, 300, 500, 500, 500, 400];
+    if (!datasetId || validationError) return;
     let cancelled = false;
 
-    (async () => {
-      for (let i = 0; i < timeline.length; i++) {
-        if (cancelled || replayCancelledRef.current) return;
-        const step = timeline[i];
-        const delay = stepDelays[i] ?? 400;
-
-        updateTimeline(step.name, "processing");
-        await new Promise((r) => setTimeout(r, delay));
-        if (cancelled || replayCancelledRef.current) return;
-        updateTimeline(step.name, "completed", "Done");
+    const interval = setInterval(async () => {
+      if (cancelled || completedRef.current) return;
+      try {
+        const res = await authedFetch(`/api/datasets/${datasetId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === "completed") {
+          completedRef.current = true;
+          const snap = useDatasetStore.getState().timeline;
+          snap.forEach((s) => updateTimeline(s.name, "completed", "Done"));
+          setDatasetResults(data);
+          setUploading(false);
+        } else if (data.status === "failed") {
+          completedRef.current = true;
+          setValidationError({
+            validation_code: data.validation_code,
+            validation_message: data.validation_message || "Dataset processing failed.",
+            code: data.validation_code,
+            message: data.validation_message || "Dataset processing failed.",
+            failed_step: data.failed_step || "validation",
+          });
+        }
+      } catch {
+        // Ignore transient polling errors
       }
-
-      if (cancelled || replayCancelledRef.current) return;
-
-      // The animation may finish before the synchronous backend POST
-      // returns. Poll the store for the pendingResult (set by upload-zone
-      // when the POST resolves) or for datasetResults (set by the
-      // WebSocket "workflow_complete" handler). Use getState() to avoid
-      // the stale-closure problem — the pendingResult captured at mount
-      // time is always null.
-      let result = useDatasetStore.getState().pendingResult;
-      let waited = 0;
-      while (!result && !useDatasetStore.getState().datasetResults && waited < 15000) {
-        await new Promise((r) => setTimeout(r, 200));
-        result = useDatasetStore.getState().pendingResult;
-        waited += 200;
-      }
-
-      if (cancelled || replayCancelledRef.current) return;
-
-      if (result) {
-        setDatasetResults(result);
-      }
-      setUploading(false);
-    })();
+    }, 2000);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
-    // We intentionally only run this once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [datasetId, validationError, updateTimeline, setDatasetResults, setUploading, setValidationError]);
 
   const failedStep = timeline.find((step) => step.status === "failed");
   const errorObj = failedStep?.errorObject ?? (validationError?.raw as Record<string, any> | undefined);

@@ -116,7 +116,7 @@ class CleaningAgent:
                 cleaned_df = cleaned_df.drop_duplicates()
                 
             elif op_type == "drop_columns":
-                cols_to_drop = op.get("columns", [])
+                cols_to_drop = list(op.get("columns", []))
                 if column and column not in cols_to_drop:
                     cols_to_drop.append(column)
                 # Filter to only existing columns

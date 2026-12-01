@@ -128,9 +128,8 @@ class DatasetStore:
         
         if fmt == "csv":
             return pd.read_csv(file_path)
-        elif fmt in ["xlsx", "xls"]:
-            engine = 'openpyxl' if fmt == 'xlsx' else 'xlrd'
-            return pd.read_excel(file_path, engine=engine)
+        elif fmt == "xlsx":
+            return pd.read_excel(file_path, engine="openpyxl")
         else:
             raise ValueError(f"Unsupported format: {fmt}")
 
@@ -148,9 +147,8 @@ class DatasetStore:
         
         if fmt == "csv":
             df.to_csv(file_path, index=False)
-        elif fmt in ["xlsx", "xls"]:
-            engine = 'openpyxl' if fmt == 'xlsx' else None
-            df.to_excel(file_path, index=False, engine=engine)
+        elif fmt == "xlsx":
+            df.to_excel(file_path, index=False, engine="openpyxl")
         else:
             raise ValueError(f"Unsupported format: {fmt}")
         

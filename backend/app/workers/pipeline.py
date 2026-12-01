@@ -123,18 +123,18 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
             },
         )
         
-        # Extract quality warnings (informational only)
-        warnings = validation.get("metadata", {}).get("warnings", [])
-        
-        # Load Dataframe once validated
-        if dataset_id:
-            df = DatasetStore.get_dataframe(dataset_id)
-        else:
-            if file_type == "csv":
+        # Extract quality warnings and reuse parsed DataFrame from validation
+        meta = validation.get("metadata", {})
+        warnings = meta.get("warnings", [])
+        df = meta.pop("dataframe", None)
+
+        if df is None:
+            if dataset_id:
+                df = DatasetStore.get_dataframe(dataset_id)
+            elif file_type == "csv":
                 df = pd.read_csv(file_path)
-            elif file_type in ["xlsx", "xls"]:
-                engine = 'openpyxl' if file_type == 'xlsx' else 'xlrd'
-                df = pd.read_excel(file_path, engine=engine)
+            elif file_type == "xlsx":
+                df = pd.read_excel(file_path, engine="openpyxl")
             else:
                 raise ValueError(f"Unsupported file type: {file_type}")
         
@@ -184,10 +184,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
             llm["dataset_warnings"] = warnings
             
         broadcast_update(owner, "AI Insight Generation", "completed")
-        
-        # 6. Feature Store Sync (Dummy status step)
-        broadcast_update(owner, "Feature Store Sync", "completed")
-        
+
         results = {
             "schema": schema.get("schema", []),
             "eda": eda,

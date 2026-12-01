@@ -50,3 +50,12 @@ def two_users(client):
 @pytest.fixture
 def tiny_csv() -> bytes:
     return b"id,price,city\n1,10.5,Agra\n2,11.0,Delhi\n3,,Delhi\n3,,Delhi\n"
+
+
+@pytest.fixture
+def zip_bomb_xlsx(tmp_path):
+    import zipfile
+    p = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/sheet.xml", b"0" * 5_000_000)
+    return p

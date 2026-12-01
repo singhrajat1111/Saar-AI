@@ -26,8 +26,8 @@ export function UploadZone() {
     const file = acceptedFiles[0];
     const extension = file.name.split('.').pop()?.toLowerCase();
 
-    if (extension !== "csv" && extension !== "xlsx" && extension !== "xls") {
-      setError("Supported file formats are CSV, XLSX, and XLS.");
+    if (extension !== "csv" && extension !== "xlsx") {
+      setError("Supported file formats are CSV and XLSX.");
       return;
     }
 
@@ -48,11 +48,6 @@ export function UploadZone() {
         },
       });
 
-      // Backend is fully synchronous now (no Celery). The POST response
-      // already contains the final analysis result — including any failure
-      // payload. We must read both paths here:
-      //   1. Success:   { status:"completed", dataset_id, filename, result: { status:"success",   results:{...} } }
-      //   2. Failure:   { status:"completed", dataset_id, filename, result: { status:"failed",    step, error_object:{...} } }
       setUploadProgress(100);
 
       const data = response.data || {};
@@ -60,15 +55,11 @@ export function UploadZone() {
         setDatasetId(data.dataset_id);
       }
 
+      // If backend returned synchronous results (fallback), handle them;
+      // otherwise 202 processing is handled by LiveTimeline via WebSocket + polling.
       const inner = data.result || {};
-      const innerResults = inner.results;
-      const innerError = inner.error_object;
-
-      if (inner.status === "failed" || innerError) {
-        // Validation (or any other step) failed. Surface the structured
-        // error in the store so LiveTimeline can render the error card and
-        // stop the spinner. We deliberately do NOT set `pendingResult` and
-        // we keep `isUploading=true` so the timeline stays mounted.
+      if (inner.status === "failed" || inner.error_object) {
+        const innerError = inner.error_object;
         const validationError: ValidationError = {
           validation_code: innerError?.code || inner.error_code,
           validation_message: innerError?.message || inner.error || "Dataset validation failed.",
@@ -83,20 +74,12 @@ export function UploadZone() {
           raw: innerError || inner,
         };
         setValidationError(validationError);
-      } else if (innerResults) {
-        // Success path: hydrate the result payload with the metadata the
-        // dashboard pages expect to read off of `datasetResults`
-        // (filename, rows_count, etc.).
-        const hydrated: Record<string, any> = {
-          ...innerResults,
+      } else if (inner.results) {
+        setPendingResult({
+          ...inner.results,
           filename: data.filename ?? file.name,
-        };
-        setPendingResult(hydrated);
+        });
       }
-
-      // Keep `isUploading` true — LiveTimeline is now mounted and will
-      // either run the local stage animation (success) or render the
-      // error card (failure). It will clear the flag when finished.
 
     } catch (err) {
       console.error(err);
@@ -109,8 +92,7 @@ export function UploadZone() {
     onDrop,
     accept: {
       'text/csv': ['.csv'],
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-      'application/vnd.ms-excel': ['.xls']
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']
     },
     maxFiles: 1
   });
@@ -144,9 +126,6 @@ export function UploadZone() {
           </div>
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-background border border-border">
             <FileType className="h-3.5 w-3.5" /> Excel (.xlsx)
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-background border border-border">
-            <FileType className="h-3.5 w-3.5" /> Excel (.xls)
           </div>
         </div>
       </div>

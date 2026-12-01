@@ -1,17 +1,20 @@
 import os
 import secrets
+import threading
 import uuid
 import structlog
 import asyncio
 import json
-from typing import Dict, List, Any
-from fastapi import APIRouter, Depends, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
+from typing import Dict, List, Any, Literal
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 import pandas as pd
 import redis.asyncio as aioredis
 
 from app.core.auth import current_owner, owner_from_token
 from app.core.rate_limit import per_owner, per_ip
+from app.core.upload_guard import save_upload_capped, check_xlsx_zip, safe_display_name
 from app.workers.pipeline import process_dataset
 from app.core.dataset_store import DatasetStore
 from app.agents.cleaning_agent import CleaningAgent
@@ -34,59 +37,71 @@ if not REDIS_URL:
     )
 
 
+_JOBS = threading.BoundedSemaphore(int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
+TMP_DIR = "/tmp/saar_ai_uploads"
+
+
+def _run_job(path: str, owner: str, dataset_id: str) -> None:
+    with _JOBS:
+        process_dataset(path, owner, dataset_id)
+
+
+class CleanOp(BaseModel):
+    type: Literal["drop_duplicates", "drop_columns", "impute_missing", "handle_outliers", "cast_types"]
+    column: str | None = Field(None, max_length=200)
+    columns: list[str] = Field(default_factory=list, max_length=200)
+    strategy: Literal["mean", "median", "mode", "value"] = "median"
+    fill_value: str | float | int | None = None
+    target_type: Literal["numeric", "categorical", "datetime"] | None = None
+
+
+class CleanRequest(BaseModel):
+    operations: list[CleanOp] = Field(default_factory=list, max_length=100)
+
+
 @router.post("/session", dependencies=[Depends(per_ip("session", 20, 3600))])
 async def create_session():
     """Issue an unguessable session bearer token."""
     return {"token": secrets.token_urlsafe(32)}
 
 
-@router.post("/upload", dependencies=[Depends(per_owner("upload", 10, 3600))])
-async def upload_dataset(file: UploadFile = File(...), owner: str = Depends(current_owner)):
+@router.post("/upload", status_code=202, dependencies=[Depends(per_owner("upload", 10, 3600))])
+async def upload_dataset(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    owner: str = Depends(current_owner),
+):
     """
-    Receives the uploaded file, saves it, registers it in the DatasetStore,
-    and processes the dataset synchronously.
+    Streams upload with size/zip-bomb guards, registers it in DatasetStore,
+    and schedules processing in the background (returns 202).
     """
-    filename = file.filename or "dataset.csv"
-    logger.info("api_upload_start", filename=filename, owner=owner)
-    
-    ext = os.path.splitext(filename)[1].lower()
-    if ext not in [".csv", ".xlsx", ".xls"]:
-        raise HTTPException(status_code=400, detail="Unsupported file format. Must be CSV or Excel.")
-    
-    # Save file temporarily
-    temp_dir = "/tmp/saar_ai_uploads"
-    os.makedirs(temp_dir, exist_ok=True)
-    temp_path = os.path.join(temp_dir, f"{uuid.uuid4()}{ext}")
-    
+    display = safe_display_name(file.filename or "dataset.csv")
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in {".csv", ".xlsx"}:
+        raise HTTPException(status_code=400, detail="Only .csv and .xlsx files are supported.")
+
+    logger.info("api_upload_start", filename=display, owner=owner)
+    os.makedirs(TMP_DIR, exist_ok=True)
+    tmp = os.path.join(TMP_DIR, f"{uuid.uuid4()}{ext}")
+
     try:
-        with open(temp_path, "wb") as buffer:
-            while chunk := await file.read(1024 * 1024):
-                buffer.write(chunk)
-                
-        # Register the dataset in local store
-        dataset_id = DatasetStore.register_dataset(filename, temp_path, owner)
+        await save_upload_capped(file, tmp)
+        if ext == ".xlsx":
+            check_xlsx_zip(tmp)
+        dataset_id = DatasetStore.register_dataset(display, tmp, owner)
     finally:
-        # Clean up temp file
-        if os.path.exists(temp_path):
+        if os.path.exists(tmp):
             try:
-                os.remove(temp_path)
+                os.remove(tmp)
             except Exception:
                 pass
-                
+
     dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=500, detail="Failed to register dataset.")
-    persisted_path = dataset["file_path"]
-    
-    # Process dataset synchronously
-    result = process_dataset(persisted_path, owner, dataset_id)
-    
-    return {
-        "status": "completed",
-        "dataset_id": dataset_id,
-        "filename": filename,
-        "result": result
-    }
+
+    background.add_task(_run_job, dataset["file_path"], owner, dataset_id)
+    return {"status": "processing", "dataset_id": dataset_id, "filename": display}
 
 @router.get("/datasets")
 def list_datasets(owner: str = Depends(current_owner)):
@@ -129,7 +144,7 @@ def get_dataset_preview(dataset_id: str, owner: str = Depends(current_owner)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/datasets/{dataset_id}/clean", dependencies=[Depends(per_owner("clean", 20, 3600))])
-async def clean_dataset(dataset_id: str, payload: Dict[str, Any], owner: str = Depends(current_owner)):
+def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(current_owner)):
     """
     Applies selected cleaning operations, re-runs statistical profiling,
     saves the cleaned dataset, and updates the registry.
@@ -140,7 +155,7 @@ async def clean_dataset(dataset_id: str, payload: Dict[str, Any], owner: str = D
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
         
-    operations = payload.get("operations", [])
+    operations = [o.model_dump() for o in body.operations]
     if not operations:
         return dataset
         

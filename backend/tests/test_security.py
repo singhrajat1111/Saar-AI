@@ -36,3 +36,25 @@ def test_ws_requires_token(client):  # C1, M8
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/api/ws", headers={"origin": "https://evil.example"}) as ws:
             ws.receive_text()
+
+
+def test_upload_too_large(client, two_users, monkeypatch):  # H2
+    import app.core.upload_guard as g
+    monkeypatch.setattr(g, "MAX_UPLOAD_BYTES", 1024)
+    a, _ = two_users
+    r = client.post("/api/upload", files={"file": ("big.csv", b"x,y\n" + b"1,2\n" * 2000)}, headers=a)
+    assert r.status_code == 413
+
+
+def test_zip_bomb_rejected(zip_bomb_xlsx):  # H2
+    from fastapi import HTTPException
+    from app.core.upload_guard import check_xlsx_zip
+    with pytest.raises(HTTPException):
+        check_xlsx_zip(str(zip_bomb_xlsx))
+
+
+def test_clean_rejects_bad_ops(client, two_users, tiny_csv):  # M4
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    r = client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "rm -rf"}]}, headers=a)
+    assert r.status_code == 422
