@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] — 2026-12-01
+
+### Security & Hardening
+- Session-based tenant isolation (`X-Session-Token`), WebSocket auth/origin checks, and Redis rate limiting
+- Streaming upload caps, `.xlsx` zip-bomb checks, row/column limits, and async `202` processing
+- SQLite WAL persistence, immutable original dataset preservation, `DELETE`/`reset`, and 24-hour retention
+- Report escaping (PDF/Markdown/HTML), `SAFE_HEADERS`, formula neutralization on export, and security headers
+- LLM header-based auth, log redaction, prompt sanitization, and per-upload `use_ai` opt-out
+
 ## [0.1.0] — 2026-07-01
 
 ### Added
