@@ -85,13 +85,13 @@ class ExcelConnector(BaseDataConnector):
                 "warnings": [w.model_dump() for w in warnings],
                 "dataframe": df,
             }
-        except Exception as e:
+        except Exception:
             from app.core.dataset_validator import ValidationErrorModel, ValidationCode, DatasetValidator
             return {
                 "is_valid": False,
                 "error_object": ValidationErrorModel(
                     code=ValidationCode.CORRUPTED_FILE,
-                    message=f"Corrupted Excel structure: {str(e)}",
+                    message="The Excel file structure appears corrupted and could not be parsed.",
                     recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
                 ).model_dump()
             }

@@ -37,6 +37,27 @@ if not REDIS_URL:
     )
 
 
+SAFE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+    "Cache-Control": "no-store",
+}
+
+
+def _disposition(name: str) -> str:
+    return f'attachment; filename="{safe_display_name(name)}"'
+
+
+def neutralize_formulas(df: pd.DataFrame) -> pd.DataFrame:
+    """Prefix formula-like string cells with an apostrophe to prevent spreadsheet formula injection."""
+    out = df.copy()
+    for c in out.select_dtypes(include=["object", "string"]).columns:
+        out[c] = out[c].map(
+            lambda v: "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+        )
+    return out
+
+
 _JOBS = threading.BoundedSemaphore(int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 TMP_DIR = "/tmp/saar_ai_uploads"
 
@@ -141,7 +162,7 @@ def get_dataset_preview(dataset_id: str, owner: str = Depends(current_owner)):
         raise HTTPException(status_code=404, detail="Dataset not found")
     except Exception as e:
         logger.error("preview_failed", dataset_id=dataset_id, error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to load dataset preview.")
 
 @router.post("/datasets/{dataset_id}/clean", dependencies=[Depends(per_owner("clean", 20, 3600))])
 def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(current_owner)):
@@ -217,9 +238,11 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         updated_dataset = DatasetStore.get_dataset(dataset_id, owner)
         return updated_dataset
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("cleaning_endpoint_failed", dataset_id=dataset_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Exception during cleaning: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to apply cleaning operations.")
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: str, owner: str = Depends(current_owner)):
@@ -243,21 +266,42 @@ def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
 def download_dataset(
     dataset_id: str,
     version: Literal["cleaned", "original"] = "cleaned",
+    safe_export: bool = True,
     owner: str = Depends(current_owner),
 ):
     """
     Downloads the cleaned or original dataset file.
+    When safe_export=True (default), neutralizes spreadsheet formula cells.
     """
     dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
     
     file_path = dataset.get("original_path") if version == "original" else dataset.get("file_path")
-    filename = dataset["filename"]
+    filename = safe_display_name(dataset.get("filename", "dataset.csv"))
     
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Physical file not found")
-        
+
+    if safe_export:
+        import io
+        fmt = dataset.get("format", "csv")
+        df = pd.read_csv(file_path) if fmt == "csv" else pd.read_excel(file_path, engine="openpyxl")
+        safe_df = neutralize_formulas(df)
+        if fmt == "csv":
+            return Response(
+                content=safe_df.to_csv(index=False).encode("utf-8"),
+                media_type="text/csv",
+                headers={"Content-Disposition": _disposition(filename), "X-Content-Type-Options": "nosniff"},
+            )
+        buf = io.BytesIO()
+        safe_df.to_excel(buf, index=False, engine="openpyxl")
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": _disposition(filename), "X-Content-Type-Options": "nosniff"},
+        )
+
     return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
 
 @router.get("/datasets/{dataset_id}/report")
@@ -290,7 +334,7 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
         return Response(
             content=html_content,
             media_type="text/html",
-            headers={"Content-Disposition": f"attachment; filename={out_filename}"}
+            headers={"Content-Disposition": _disposition(out_filename), **SAFE_HEADERS},
         )
     elif fmt == "pdf":
         from app.core.reports.pdf_renderer import render_technical, render_executive
@@ -299,7 +343,7 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f"attachment; filename={out_filename}"}
+            headers={"Content-Disposition": _disposition(out_filename), **SAFE_HEADERS},
         )
     elif fmt in ("markdown", "md"):
         from app.core.reports.markdown_renderer import render_technical, render_executive
@@ -308,7 +352,7 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
         return Response(
             content=md_content,
             media_type="text/markdown",
-            headers={"Content-Disposition": f"attachment; filename={out_filename}"}
+            headers={"Content-Disposition": _disposition(out_filename), **SAFE_HEADERS},
         )
     elif fmt == "json":
         from app.core.reports.json_renderer import render_json
@@ -317,7 +361,7 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
         return Response(
             content=json_content,
             media_type="application/json",
-            headers={"Content-Disposition": f"attachment; filename={out_filename}"}
+            headers={"Content-Disposition": _disposition(out_filename), **SAFE_HEADERS},
         )
     else:
         raise HTTPException(status_code=400, detail="Invalid format. Supported formats are html, pdf, markdown, json.")
@@ -351,7 +395,7 @@ def explain_insight(payload: dict, owner: str = Depends(current_owner)):
         return result
     except Exception as e:
         logger.error("ai_explain_endpoint_failed", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to generate AI explanation.")
 
 
 @router.websocket("/ws")

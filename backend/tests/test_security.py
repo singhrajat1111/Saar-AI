@@ -100,3 +100,31 @@ def test_concurrent_updates_and_retention(client, two_users, tiny_csv):  # H4, H
 
     assert DatasetStore.purge_older_than(0) >= 1
     assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 404
+
+
+def test_reports_escape_hostile_headers(client, two_users, evil_csv):  # H3, M5, M6
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ('x"\r\n.csv', evil_csv)}, headers=a).json()["dataset_id"]
+    html = client.get(f"/api/datasets/{ds}/report?format=html", headers=a)
+    assert b"<script>alert(1)</script>" not in html.content
+    assert "nosniff" in html.headers.get("x-content-type-options", "")
+    assert "\r" not in html.headers["content-disposition"] and '"\r' not in html.headers["content-disposition"]
+    pdf = client.get(f"/api/datasets/{ds}/report?format=pdf", headers=a)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    md = client.get(f"/api/datasets/{ds}/report?format=markdown", headers=a).text
+    assert "<script>" not in md
+
+
+def test_no_provider_body_in_errors(client, two_users):  # M2
+    a, _ = two_users
+    r = client.get("/api/datasets/does-not-exist/preview", headers=a)
+    assert "Traceback" not in r.text and "Exception" not in r.text
+
+
+def test_download_neutralizes_formulas(client, two_users):  # L1
+    a, _ = two_users
+    csv_bytes = b"name,note\nAlice,=HYPERLINK(\"http://evil\")\n"
+    ds = client.post("/api/upload", files={"file": ("f.csv", csv_bytes)}, headers=a).json()["dataset_id"]
+    dl = client.get(f"/api/datasets/{ds}/download", headers=a)
+    assert dl.status_code == 200
+    assert b"'=HYPERLINK" in dl.content

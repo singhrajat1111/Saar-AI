@@ -4,9 +4,14 @@ load_dotenv()
 import asyncio
 from contextlib import asynccontextmanager
 import os
+import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import structlog
+
+logger = structlog.get_logger()
 
 
 
@@ -65,10 +70,26 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-Session-Token"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    rid = uuid.uuid4().hex[:8]
+    logger.error("unhandled_error", request_id=rid, path=request.url.path, error=repr(exc))
+    return JSONResponse({"detail": "Internal error", "request_id": rid}, status_code=500)
 
 @app.get("/health")
 def health_check():

@@ -53,6 +53,14 @@ def tiny_csv() -> bytes:
 
 
 @pytest.fixture
+def evil_csv() -> bytes:
+    return (
+        '"<script>alert(1)</script>","<img src=""file:///etc/hostname"" width=""9"" height=""9""/>",'
+        '"=HYPERLINK(""http://evil"")","a|b`c"\n1,2,3,4\n'
+    ).encode()
+
+
+@pytest.fixture
 def zip_bomb_xlsx(tmp_path):
     import zipfile
     p = tmp_path / "bomb.xlsx"

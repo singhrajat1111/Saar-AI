@@ -99,13 +99,13 @@ class CSVConnector(BaseDataConnector):
                     recovery=DatasetValidator.get_recovery_guidance(ValidationCode.INVALID_ENCODING),
                 ).model_dump()
             }
-        except Exception as e:
+        except Exception:
             from app.core.dataset_validator import ValidationErrorModel, ValidationCode, DatasetValidator
             return {
                 "is_valid": False,
                 "error_object": ValidationErrorModel(
                     code=ValidationCode.CORRUPTED_FILE,
-                    message=f"Corrupted CSV structure: {str(e)}",
+                    message="The CSV file structure appears corrupted and could not be parsed.",
                     recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
                 ).model_dump()
             }
