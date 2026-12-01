@@ -58,3 +58,45 @@ def test_clean_rejects_bad_ops(client, two_users, tiny_csv):  # M4
     ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
     r = client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "rm -rf"}]}, headers=a)
     assert r.status_code == 422
+
+
+def test_delete_removes_data(client, two_users, tiny_csv):  # H4
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    assert client.delete(f"/api/datasets/{ds}", headers=a).status_code == 204
+    assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 404
+
+
+def test_cleaning_keeps_original(client, two_users, tiny_csv):  # H6
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    before = open(meta["original_path"], "rb").read()
+    client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a)
+    assert open(meta["original_path"], "rb").read() == before
+
+
+def test_concurrent_updates_and_retention(client, two_users, tiny_csv):  # H4, H5
+    import threading
+    from app.core.dataset_store import DatasetStore
+
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+
+    def worker(tid: int):
+        for i in range(25):
+            DatasetStore.update_dataset(ds, {f"k_{tid}_{i}": i})
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    for tid in range(6):
+        for i in range(25):
+            assert meta[f"k_{tid}_{i}"] == i
+
+    assert DatasetStore.purge_older_than(0) >= 1
+    assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 404

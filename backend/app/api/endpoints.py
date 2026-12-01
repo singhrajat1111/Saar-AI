@@ -221,19 +221,41 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         logger.error("cleaning_endpoint_failed", dataset_id=dataset_id, error=str(e))
         raise HTTPException(status_code=500, detail=f"Exception during cleaning: {str(e)}")
 
+@router.delete("/datasets/{dataset_id}", status_code=204)
+def delete_dataset(dataset_id: str, owner: str = Depends(current_owner)):
+    """Deletes a dataset and its physical files."""
+    if not DatasetStore.delete(dataset_id, owner):
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+
+@router.post("/datasets/{dataset_id}/reset")
+def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
+    """Restores working copy from immutable original and re-runs the pipeline."""
+    ds = DatasetStore.reset_to_original(dataset_id, owner)
+    if not ds:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    process_dataset(ds["file_path"], owner, dataset_id)
+    updated = DatasetStore.get_dataset(dataset_id, owner)
+    return updated
+
+
 @router.get("/datasets/{dataset_id}/download")
-def download_dataset(dataset_id: str, owner: str = Depends(current_owner)):
+def download_dataset(
+    dataset_id: str,
+    version: Literal["cleaned", "original"] = "cleaned",
+    owner: str = Depends(current_owner),
+):
     """
-    Downloads the dataset file.
+    Downloads the cleaned or original dataset file.
     """
     dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
     
-    file_path = dataset["file_path"]
+    file_path = dataset.get("original_path") if version == "original" else dataset.get("file_path")
     filename = dataset["filename"]
     
-    if not os.path.exists(file_path):
+    if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Physical file not found")
         
     return FileResponse(file_path, filename=filename, media_type="application/octet-stream")

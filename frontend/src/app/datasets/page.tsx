@@ -14,13 +14,15 @@ import {
   FileSpreadsheet, 
   ArrowRight,
   Sparkles,
-  HelpCircle
+  HelpCircle,
+  Trash2,
+  RotateCcw
 } from "lucide-react";
 import axios from "axios";
 import Link from "next/link";
 import { AIExplainModal } from "@/components/ui/ai-explain-modal";
 import { apiUrl } from "@/lib/api";
-import { downloadWithAuth, getSessionToken } from "@/lib/session";
+import { authedFetch, downloadWithAuth, getSessionToken } from "@/lib/session";
 
 interface PreviewData {
   columns: string[];
@@ -29,10 +31,12 @@ interface PreviewData {
 }
 
 export default function DatasetsPage() {
-  const { datasetId, datasetResults, setDatasetResults } = useDatasetStore();
+  const { datasetId, datasetResults, setDatasetResults, reset } = useDatasetStore();
   const [previewData, setPreviewData] = useState<PreviewData | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [selectedOps, setSelectedOps] = useState<Record<string, boolean>>({});
   const [cleaningError, setCleaningError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"preview" | "profiles" | "tests">("preview");
@@ -147,6 +151,37 @@ export default function DatasetsPage() {
     }
   };
 
+  const handleDeleteDataset = async () => {
+    if (!datasetId) return;
+    setDeleting(true);
+    try {
+      const res = await authedFetch(`/api/datasets/${datasetId}`, { method: "DELETE" });
+      if (res.ok) {
+        reset();
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleResetToOriginal = async () => {
+    if (!datasetId) return;
+    setResetting(true);
+    setCleaningError(null);
+    try {
+      const res = await authedFetch(`/api/datasets/${datasetId}/reset`, { method: "POST" });
+      if (res.ok) {
+        setDatasetResults(await res.json());
+      } else {
+        setCleaningError("Failed to reset dataset to original.");
+      }
+    } catch {
+      setCleaningError("Failed to reset dataset to original.");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   // Helper to determine score color
   const getScoreColor = (s: number) => {
     if (s >= 90) return "text-emerald-400 border-emerald-500/30 bg-emerald-500/5";
@@ -167,19 +202,42 @@ export default function DatasetsPage() {
             Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            downloadWithAuth(
-              `/api/datasets/${datasetId}/download`,
-              datasetResults.filename || "dataset.csv"
-            )
-          }
-          className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm"
-        >
-          <FileSpreadsheet className="h-4 w-4" /> Download Dataset
-        </button>
+        <div className="flex items-center gap-2">
+          {(datasetResults.cleaning_history?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={handleResetToOriginal}
+              className="px-3 py-2 text-sm font-medium rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" /> {resetting ? "Resetting..." : "Reset to Original"}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDeleteDataset}
+            className="px-3 py-2 text-sm font-medium rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" /> {deleting ? "Deleting..." : "Delete my data"}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              downloadWithAuth(
+                `/api/datasets/${datasetId}/download`,
+                datasetResults.filename || "dataset.csv"
+              )
+            }
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> Download Dataset
+          </button>
+        </div>
       </div>
+      <p className="text-xs text-muted-foreground -mt-4">
+        Uploaded datasets are stored temporarily and automatically deleted after 24 hours.
+      </p>
 
       {/* Grid: Quality Score & Cleaning Panel */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

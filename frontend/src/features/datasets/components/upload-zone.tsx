@@ -135,6 +135,9 @@ export function UploadZone() {
           {error}
         </p>
       )}
+      <p className="mt-4 text-xs text-muted-foreground text-center">
+        Uploaded datasets are isolated to your session and automatically deleted after 24 hours.
+      </p>
     </div>
   );
 }
