@@ -14,6 +14,7 @@ import {
 import axios from "axios";
 import { useDatasetStore } from "@/store/use-dataset-store";
 import { apiUrl } from "@/lib/api";
+import { getSessionToken } from "@/lib/session";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -136,12 +137,19 @@ export function AIExplainModal({
       setExplanation(null);
       setShowEvidence(false);
       try {
-        const response = await axios.post(apiUrl("/api/ai/explain"), {
-          type,
-          level,
-          payload,
-          dataset_id: datasetId,
-        });
+        const token = await getSessionToken();
+        const response = await axios.post(
+          apiUrl("/api/ai/explain"),
+          {
+            type,
+            level,
+            payload,
+            dataset_id: datasetId,
+          },
+          {
+            headers: { "X-Session-Token": token },
+          }
+        );
         if (!cancelled) {
           setExplanation(response.data as StructuredExplanation);
         }

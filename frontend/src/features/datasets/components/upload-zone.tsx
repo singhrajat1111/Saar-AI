@@ -6,6 +6,7 @@ import { UploadCloud, FileType } from "lucide-react";
 import { useDatasetStore, ValidationError } from "@/store/use-dataset-store";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/api";
+import { getSessionToken } from "@/lib/session";
 import axios from "axios";
 
 export function UploadZone() {
@@ -36,10 +37,11 @@ export function UploadZone() {
 
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("client_id", "demo_client");
 
     try {
+      const token = await getSessionToken();
       const response = await axios.post(apiUrl("/api/upload"), formData, {
+        headers: { "X-Session-Token": token },
         onUploadProgress: (progressEvent) => {
           const percentCompleted = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
           setUploadProgress(percentCompleted);

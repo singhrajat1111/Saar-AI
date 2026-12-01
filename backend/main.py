@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 
 
-def _cors_origins() -> list[str]:
+def get_cors_origins() -> list[str]:
     # Allow local dev + deployed Vercel frontend.
     # Can still be overridden/extended via CORS_ORIGINS env var.
     default_origins = [
@@ -31,6 +31,8 @@ def _cors_origins() -> list[str]:
 
     return default_origins
 
+ALLOWED_ORIGINS = get_cors_origins()
+
 app = FastAPI(
     title="SAAR AI Backend",
     description="Intelligence Layer for SAAR AI Platform",
@@ -40,7 +42,7 @@ app = FastAPI(
 # Set up CORS for Next.js frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins(),
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

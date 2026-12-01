@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { wsUrl } from "@/lib/api";
+import { authedFetch, getSessionToken } from "@/lib/session";
 
 export function LiveTimeline() {
   const {
@@ -30,41 +31,66 @@ export function LiveTimeline() {
   const replayCancelledRef = useRef(false);
 
   useEffect(() => {
-    const ws = new WebSocket(wsUrl("/api/ws/demo_client"));
+    let ws: WebSocket | null = null;
+    let cancelled = false;
 
-    ws.onmessage = (event) => {
+    const connect = async () => {
       try {
-        const data = JSON.parse(event.data);
-        if (data.type === "timeline_update") {
-          updateTimeline(data.step, data.status, data.message, data.results?.error_object);
-          if (data.status === "failed") {
-            const errorObject = data.results?.error_object || data.error_object || {};
-            setValidationError({
-              validation_code: errorObject.code || data.results?.error_code,
-              validation_message: errorObject.message || data.message,
-              validation_error: errorObject,
-              code: errorObject.code || data.results?.error_code,
-              message: errorObject.message || data.message,
-              recovery: errorObject.recovery,
-              severity: errorObject.severity,
-              recoverable: errorObject.recoverable,
-              version: errorObject.version,
-              failed_step: data.step || "validation",
-              raw: errorObject,
-            });
+        const token = await getSessionToken();
+        if (cancelled) return;
+        ws = new WebSocket(wsUrl("/api/ws"));
+
+        ws.onopen = () => {
+          ws?.send(JSON.stringify({ token }));
+        };
+
+        ws.onmessage = async (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === "timeline_update") {
+              updateTimeline(data.step, data.status, data.message, data.results?.error_object);
+              if (data.status === "failed") {
+                const errorObject = data.results?.error_object || data.error_object || {};
+                setValidationError({
+                  validation_code: errorObject.code || data.results?.error_code,
+                  validation_message: errorObject.message || data.message,
+                  validation_error: errorObject,
+                  code: errorObject.code || data.results?.error_code,
+                  message: errorObject.message || data.message,
+                  recovery: errorObject.recovery,
+                  severity: errorObject.severity,
+                  recoverable: errorObject.recoverable,
+                  version: errorObject.version,
+                  failed_step: data.step || "validation",
+                  raw: errorObject,
+                });
+              }
+            } else if (data.type === "workflow_complete") {
+              if (data.results) {
+                setDatasetResults(data.results);
+              } else if (data.dataset_id) {
+                const res = await authedFetch(`/api/datasets/${data.dataset_id}`);
+                if (res.ok) {
+                  setDatasetResults(await res.json());
+                }
+              }
+            }
+          } catch (err) {
+            console.error("Failed to parse websocket message", err);
           }
-        } else if (data.type === "workflow_complete") {
-          setDatasetResults(data.results);
-        }
+        };
       } catch (err) {
-        console.error("Failed to parse websocket message", err);
+        console.error("Failed to connect authenticated WebSocket", err);
       }
     };
 
+    connect();
+
     return () => {
-      ws.close();
+      cancelled = true;
+      ws?.close();
     };
-  }, [updateTimeline, setDatasetResults]);
+  }, [updateTimeline, setDatasetResults, setValidationError]);
 
   // ── FAILURE DETECTION (reactive) ──────────────────────────────────────
   // Runs whenever validationError changes. The upload-zone response handler

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import axios from "axios";
 import { apiUrl } from "@/lib/api";
+import { downloadWithAuth, getSessionToken } from "@/lib/session";
 
 interface ExportCenterModalProps {
   isOpen: boolean;
@@ -68,18 +69,18 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
     try {
       if (format === "clean") {
         // Direct file download for clean dataset
-        window.location.href = apiUrl(`/api/datasets/${datasetId}/download`);
-        setTimeout(() => {
-          setLoading(false);
-          onClose();
-        }, 1000);
+        await downloadWithAuth(`/api/datasets/${datasetId}/download`, `${baseName}_cleaned.csv`);
+        setLoading(false);
+        onClose();
         return;
       }
 
       // Download file programmatically via link element
+      const token = await getSessionToken();
       const response = await axios({
         url: apiUrl(`/api/datasets/${datasetId}/report`),
         method: "GET",
+        headers: { "X-Session-Token": token },
         params: {
           format,
           report_type: reportType

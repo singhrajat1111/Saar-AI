@@ -40,7 +40,7 @@ class DatasetStore:
             logger.error("failed_to_save_registry", error=str(e))
 
     @classmethod
-    def register_dataset(cls, filename: str, file_path: str) -> str:
+    def register_dataset(cls, filename: str, file_path: str, owner: str) -> str:
         """
         Generates a unique dataset_id, copies/moves the file to storage,
         and creates a registry entry.
@@ -56,6 +56,7 @@ class DatasetStore:
         registry = cls._load_registry()
         registry[dataset_id] = {
             "id": dataset_id,
+            "owner": owner,
             "filename": filename,
             "file_path": new_path,
             "format": ext.replace(".", ""),
@@ -87,12 +88,23 @@ class DatasetStore:
         logger.debug("dataset_updated", dataset_id=dataset_id, keys=list(update_dict.keys()))
 
     @classmethod
-    def get_dataset(cls, dataset_id: str) -> Optional[Dict[str, Any]]:
+    def get_dataset(cls, dataset_id: str, owner: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
-        Retrieves registry entry for a dataset.
+        Retrieves registry entry for a dataset, enforcing owner isolation if owner is provided.
         """
         registry = cls._load_registry()
-        return registry.get(dataset_id)
+        entry = registry.get(dataset_id)
+        if not entry or (owner is not None and entry.get("owner") != owner):
+            return None
+        return entry
+
+    @classmethod
+    def list_for_owner(cls, owner: str) -> List[Dict[str, Any]]:
+        """
+        Retrieves all registered datasets belonging to the given owner.
+        """
+        registry = cls._load_registry()
+        return [d for d in registry.values() if d.get("owner") == owner]
 
     @classmethod
     def get_all_datasets(cls) -> List[Dict[str, Any]]:
@@ -103,11 +115,11 @@ class DatasetStore:
         return list(registry.values())
 
     @classmethod
-    def get_dataframe(cls, dataset_id: str) -> pd.DataFrame:
+    def get_dataframe(cls, dataset_id: str, owner: Optional[str] = None) -> pd.DataFrame:
         """
         Reads the dataset file into a Pandas DataFrame.
         """
-        meta = cls.get_dataset(dataset_id)
+        meta = cls.get_dataset(dataset_id, owner)
         if not meta:
             raise KeyError(f"Dataset {dataset_id} not found.")
         
@@ -123,11 +135,11 @@ class DatasetStore:
             raise ValueError(f"Unsupported format: {fmt}")
 
     @classmethod
-    def save_dataframe(cls, dataset_id: str, df: pd.DataFrame):
+    def save_dataframe(cls, dataset_id: str, df: pd.DataFrame, owner: Optional[str] = None):
         """
         Saves a modified Pandas DataFrame back to disk.
         """
-        meta = cls.get_dataset(dataset_id)
+        meta = cls.get_dataset(dataset_id, owner)
         if not meta:
             raise KeyError(f"Dataset {dataset_id} not found.")
         

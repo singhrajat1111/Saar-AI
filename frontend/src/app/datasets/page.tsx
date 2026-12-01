@@ -20,6 +20,7 @@ import axios from "axios";
 import Link from "next/link";
 import { AIExplainModal } from "@/components/ui/ai-explain-modal";
 import { apiUrl } from "@/lib/api";
+import { downloadWithAuth, getSessionToken } from "@/lib/session";
 
 interface PreviewData {
   columns: string[];
@@ -49,7 +50,10 @@ export default function DatasetsPage() {
     const fetchPreview = async () => {
       setLoadingPreview(true);
       try {
-        const res = await axios.get(apiUrl(`/api/datasets/${datasetId}/preview`));
+        const token = await getSessionToken();
+        const res = await axios.get(apiUrl(`/api/datasets/${datasetId}/preview`), {
+          headers: { "X-Session-Token": token },
+        });
         setPreviewData(res.data);
       } catch (err) {
         console.error("Failed to fetch dataset preview", err);
@@ -128,9 +132,11 @@ export default function DatasetsPage() {
     }
 
     try {
+      const token = await getSessionToken();
       const response = await axios.post(
         apiUrl(`/api/datasets/${datasetId}/clean`),
-        { operations: opsToApply }
+        { operations: opsToApply },
+        { headers: { "X-Session-Token": token } }
       );
       setDatasetResults(response.data);
     } catch (err: any) {
@@ -161,12 +167,18 @@ export default function DatasetsPage() {
             Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span>
           </p>
         </div>
-        <a 
-          href={apiUrl(`/api/datasets/${datasetId}/download`)}
+        <button
+          type="button"
+          onClick={() =>
+            downloadWithAuth(
+              `/api/datasets/${datasetId}/download`,
+              datasetResults.filename || "dataset.csv"
+            )
+          }
           className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm"
         >
           <FileSpreadsheet className="h-4 w-4" /> Download Dataset
-        </a>
+        </button>
       </div>
 
       {/* Grid: Quality Score & Cleaning Panel */}

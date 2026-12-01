@@ -1,14 +1,17 @@
 import os
+import secrets
 import uuid
 import structlog
 import asyncio
 import json
 from typing import Dict, List, Any
-from fastapi import APIRouter, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
+from fastapi import APIRouter, Depends, UploadFile, File, WebSocket, WebSocketDisconnect, HTTPException, Response
 from fastapi.responses import FileResponse
 import pandas as pd
 import redis.asyncio as aioredis
 
+from app.core.auth import current_owner, owner_from_token
+from app.core.rate_limit import per_owner, per_ip
 from app.workers.pipeline import process_dataset
 from app.core.dataset_store import DatasetStore
 from app.agents.cleaning_agent import CleaningAgent
@@ -22,41 +25,29 @@ from app.core.report_builder import ReportBuilder
 logger = structlog.get_logger()
 router = APIRouter()
 
+MAX_EXPLAIN_BYTES = 50_000
+
 REDIS_URL = os.getenv("REDIS_URL")
 if not REDIS_URL:
     raise RuntimeError(
         "REDIS_URL environment variable is required. Configure Upstash Redis before starting SAAR AI."
     )
 
-# Simple in-memory fallback connection manager
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: Dict[str, WebSocket] = {}
 
-    async def connect(self, websocket: WebSocket, client_id: str):
-        self.active_connections[client_id] = websocket
+@router.post("/session", dependencies=[Depends(per_ip("session", 20, 3600))])
+async def create_session():
+    """Issue an unguessable session bearer token."""
+    return {"token": secrets.token_urlsafe(32)}
 
-    def disconnect(self, client_id: str):
-        if client_id in self.active_connections:
-            del self.active_connections[client_id]
 
-    async def broadcast_local(self, message: dict, client_id: str):
-        if client_id in self.active_connections:
-            try:
-                await self.active_connections[client_id].send_json(message)
-            except Exception as e:
-                logger.error("failed_to_send_local_message", client_id=client_id, error=str(e))
-
-manager = ConnectionManager()
-
-@router.post("/upload")
-async def upload_dataset(file: UploadFile = File(...), client_id: str = "demo_client"):
+@router.post("/upload", dependencies=[Depends(per_owner("upload", 10, 3600))])
+async def upload_dataset(file: UploadFile = File(...), owner: str = Depends(current_owner)):
     """
     Receives the uploaded file, saves it, registers it in the DatasetStore,
     and processes the dataset synchronously.
     """
     filename = file.filename or "dataset.csv"
-    logger.info("api_upload_start", filename=filename)
+    logger.info("api_upload_start", filename=filename, owner=owner)
     
     ext = os.path.splitext(filename)[1].lower()
     if ext not in [".csv", ".xlsx", ".xls"]:
@@ -73,7 +64,7 @@ async def upload_dataset(file: UploadFile = File(...), client_id: str = "demo_cl
                 buffer.write(chunk)
                 
         # Register the dataset in local store
-        dataset_id = DatasetStore.register_dataset(filename, temp_path)
+        dataset_id = DatasetStore.register_dataset(filename, temp_path, owner)
     finally:
         # Clean up temp file
         if os.path.exists(temp_path):
@@ -82,13 +73,13 @@ async def upload_dataset(file: UploadFile = File(...), client_id: str = "demo_cl
             except Exception:
                 pass
                 
-    dataset = DatasetStore.get_dataset(dataset_id)
+    dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=500, detail="Failed to register dataset.")
     persisted_path = dataset["file_path"]
     
     # Process dataset synchronously
-    result = process_dataset(persisted_path, client_id, dataset_id)
+    result = process_dataset(persisted_path, owner, dataset_id)
     
     return {
         "status": "completed",
@@ -98,29 +89,29 @@ async def upload_dataset(file: UploadFile = File(...), client_id: str = "demo_cl
     }
 
 @router.get("/datasets")
-def list_datasets():
+def list_datasets(owner: str = Depends(current_owner)):
     """
-    Returns list of all uploaded datasets.
+    Returns list of uploaded datasets owned by the current session.
     """
-    return DatasetStore.get_all_datasets()
+    return DatasetStore.list_for_owner(owner)
 
 @router.get("/datasets/{dataset_id}")
-def get_dataset_details(dataset_id: str):
+def get_dataset_details(dataset_id: str, owner: str = Depends(current_owner)):
     """
     Returns all metadata and profile results for a dataset.
     """
-    dataset = DatasetStore.get_dataset(dataset_id)
+    dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
 
 @router.get("/datasets/{dataset_id}/preview")
-def get_dataset_preview(dataset_id: str):
+def get_dataset_preview(dataset_id: str, owner: str = Depends(current_owner)):
     """
     Returns the first 100 rows of the dataset as a list of dictionaries for table preview.
     """
     try:
-        df = DatasetStore.get_dataframe(dataset_id)
+        df = DatasetStore.get_dataframe(dataset_id, owner)
         # Select first 100 rows
         preview_df = df.head(100)
         # Handle non-JSON serializable values like NaN
@@ -137,15 +128,15 @@ def get_dataset_preview(dataset_id: str):
         logger.error("preview_failed", dataset_id=dataset_id, error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/datasets/{dataset_id}/clean")
-async def clean_dataset(dataset_id: str, payload: Dict[str, Any]):
+@router.post("/datasets/{dataset_id}/clean", dependencies=[Depends(per_owner("clean", 20, 3600))])
+async def clean_dataset(dataset_id: str, payload: Dict[str, Any], owner: str = Depends(current_owner)):
     """
     Applies selected cleaning operations, re-runs statistical profiling,
     saves the cleaned dataset, and updates the registry.
     """
-    logger.info("api_clean_dataset_start", dataset_id=dataset_id)
+    logger.info("api_clean_dataset_start", dataset_id=dataset_id, owner=owner)
     
-    dataset = DatasetStore.get_dataset(dataset_id)
+    dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
         
@@ -155,7 +146,7 @@ async def clean_dataset(dataset_id: str, payload: Dict[str, Any]):
         
     try:
         # Load df
-        df = DatasetStore.get_dataframe(dataset_id)
+        df = DatasetStore.get_dataframe(dataset_id, owner)
         
         # Apply cleaning ops
         cleaner = CleaningAgent()
@@ -184,7 +175,7 @@ async def clean_dataset(dataset_id: str, payload: Dict[str, Any]):
         llm_res = LLMAgent(schema_res, eda_res, ml_res).execute()
         
         # Save dataframe
-        DatasetStore.save_dataframe(dataset_id, cleaned_df)
+        DatasetStore.save_dataframe(dataset_id, cleaned_df, owner)
         
         # Record cleaning operation history
         history = dataset.get("cleaning_history", [])
@@ -208,7 +199,7 @@ async def clean_dataset(dataset_id: str, payload: Dict[str, Any]):
             "ai_insights": llm_res
         })
         
-        updated_dataset = DatasetStore.get_dataset(dataset_id)
+        updated_dataset = DatasetStore.get_dataset(dataset_id, owner)
         return updated_dataset
         
     except Exception as e:
@@ -216,11 +207,11 @@ async def clean_dataset(dataset_id: str, payload: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=f"Exception during cleaning: {str(e)}")
 
 @router.get("/datasets/{dataset_id}/download")
-def download_dataset(dataset_id: str):
+def download_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     """
     Downloads the dataset file.
     """
-    dataset = DatasetStore.get_dataset(dataset_id)
+    dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
     
@@ -233,11 +224,11 @@ def download_dataset(dataset_id: str):
     return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
 
 @router.get("/datasets/{dataset_id}/report")
-def get_dataset_report(dataset_id: str, format: str = "html", report_type: str = "technical"):
+def get_dataset_report(dataset_id: str, format: str = "html", report_type: str = "technical", owner: str = Depends(current_owner)):
     """
     Generates and returns the analytical report in HTML, PDF, Markdown, or JSON.
     """
-    dataset = DatasetStore.get_dataset(dataset_id)
+    dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
         
@@ -294,8 +285,8 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
     else:
         raise HTTPException(status_code=400, detail="Invalid format. Supported formats are html, pdf, markdown, json.")
 
-@router.post("/ai/explain")
-def explain_insight(payload: dict):
+@router.post("/ai/explain", dependencies=[Depends(per_owner("explain", 30, 3600))])
+def explain_insight(payload: dict, owner: str = Depends(current_owner)):
     """
     On-demand AI explanation endpoint. Accepts a JSON request with:
     - type: string (e.g. recommendation, chart, statistical_test, executive_summary, quality_score, insight, report)
@@ -303,6 +294,9 @@ def explain_insight(payload: dict):
     - payload: dict (the structured statistical JSON)
     - dataset_id: string (optional, the active dataset ID)
     """
+    if len(json.dumps(payload)) > MAX_EXPLAIN_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+
     explanation_type = payload.get("type")
     level = payload.get("level", "intermediate")
     data = payload.get("payload")
@@ -310,6 +304,9 @@ def explain_insight(payload: dict):
 
     if not explanation_type or data is None:
         raise HTTPException(status_code=400, detail="Missing required fields: 'type' and 'payload' must be provided.")
+
+    if dataset_id is not None and not DatasetStore.get_dataset(dataset_id, owner):
+        raise HTTPException(status_code=404, detail="Dataset not found")
 
     try:
         from app.services.ai.explanation_service import ExplanationService
@@ -319,65 +316,68 @@ def explain_insight(payload: dict):
         logger.error("ai_explain_endpoint_failed", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.websocket("/ws/{client_id}")
 
-async def websocket_endpoint(websocket: WebSocket, client_id: str):
+@router.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
     """
-    WebSocket endpoint for the Live Analysis Timeline.
-    Subscribes to Redis Pub/Sub for worker tasks, sending updates to client.
+    Authenticated WebSocket endpoint for the Live Analysis Timeline.
+    Validates origin, authenticates via first JSON message {token},
+    and subscribes to Redis Pub/Sub for the session owner.
     """
+    from main import ALLOWED_ORIGINS
+    origin = websocket.headers.get("origin")
+    if origin not in ALLOWED_ORIGINS:
+        await websocket.close(code=4403)
+        return
+
     await websocket.accept()
-    logger.info("ws_client_connected", client_id=client_id)
-    
-    # Establish connection to Redis
+    try:
+        msg = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+        owner = owner_from_token(str(msg.get("token", "")))
+    except Exception:
+        await websocket.close(code=4401)
+        return
+
+    logger.info("ws_client_connected", owner=owner)
+
     pubsub = None
     redis_client = None
     try:
         redis_client = aioredis.Redis.from_url(REDIS_URL, decode_responses=True)
         pubsub = redis_client.pubsub()
-        await pubsub.subscribe(f"saar_channel_{client_id}")
-        logger.info("ws_redis_subscribed", channel=f"saar_channel_{client_id}")
+        await pubsub.subscribe(f"saar_channel_{owner}")
+        logger.info("ws_redis_subscribed", channel=f"saar_channel_{owner}")
     except Exception as e:
         logger.error("ws_redis_connection_failed", error=str(e))
-        # Fallback to local ConnectionManager
-        await manager.connect(websocket, client_id)
-        
+        await websocket.close(code=1011)
+        return
+
     async def listen_redis():
-        if not pubsub:
-            return
         try:
             while True:
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if message and message["type"] == "message":
                     data = message["data"] if isinstance(message["data"], str) else message["data"].decode("utf-8")
                     await websocket.send_text(data)
-                    logger.debug("ws_sent_from_redis", client_id=client_id, data=data)
                 await asyncio.sleep(0.01)
         except asyncio.CancelledError:
             pass
         except Exception as e:
             logger.error("ws_listen_redis_error", error=str(e))
 
-    # Start redis listening task
-    redis_task = None
-    if pubsub:
-        redis_task = asyncio.create_task(listen_redis())
+    redis_task = asyncio.create_task(listen_redis())
 
     try:
         while True:
-            # Keep connection alive
-            data = await websocket.receive_text()
-            logger.debug("ws_client_msg", client_id=client_id, data=data)
+            data = await asyncio.wait_for(websocket.receive_text(), timeout=300)
             if data == "ping":
                 await websocket.send_text("pong")
-    except WebSocketDisconnect:
-        logger.info("ws_client_disconnected", client_id=client_id)
+    except (WebSocketDisconnect, asyncio.TimeoutError):
+        logger.info("ws_client_disconnected", owner=owner)
     finally:
-        if redis_task:
-            redis_task.cancel()
+        redis_task.cancel()
         if pubsub:
-            await pubsub.unsubscribe(f"saar_channel_{client_id}")
+            await pubsub.unsubscribe(f"saar_channel_{owner}")
             await pubsub.close()
         if redis_client:
             await redis_client.aclose()
-        manager.disconnect(client_id)

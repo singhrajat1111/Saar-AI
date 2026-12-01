@@ -23,12 +23,23 @@ if not REDIS_URL:
         "REDIS_URL environment variable is required. Configure Upstash Redis before starting SAAR AI."
     )
 
-def broadcast_update(client_id: str, step: str, status: str, message: str = "", type_: str = "timeline_update", results: Optional[dict] = None):
+_r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+
+
+def broadcast_update(
+    owner: str,
+    step: str,
+    status: str,
+    message: str = "",
+    type_: str = "timeline_update",
+    results: Optional[dict] = None,
+    extra: Optional[dict] = None,
+):
     """
-    Publishes a status message to the Redis Pub/Sub channel for the client.
+    Publishes a status message to the Redis Pub/Sub channel for the owner.
+    Never ships full analysis results over pub/sub.
     """
     try:
-        r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
         payload: Dict[str, Any] = {
             "type": type_,
             "step": step,
@@ -39,17 +50,20 @@ def broadcast_update(client_id: str, step: str, status: str, message: str = "", 
             "validator_version": None,
         }
         if results is not None:
-            payload["results"] = results
             payload["validation_duration_ms"] = results.get("validation_duration_ms")
             payload["error_code"] = results.get("error_code")
             payload["validator_version"] = results.get("validator_version")
-            
-        r.publish(f"saar_channel_{client_id}", json.dumps(payload))
-        logger.info("broadcast_published", client_id=client_id, step=step, status=status)
+            if "error_object" in results:
+                payload["results"] = {"error_object": results["error_object"]}
+        if extra:
+            payload.update(extra)
+
+        _r.publish(f"saar_channel_{owner}", json.dumps(payload))
+        logger.info("broadcast_published", owner=owner, step=step, status=status)
     except Exception as e:
         logger.error("broadcast_publish_failed", error=str(e))
 
-def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = None):
+def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None):
     """
     The Core Workflow Engine Pipeline.
     Chains the execution of all intelligent agents sequentially.
@@ -66,7 +80,7 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
         file_type = ext.replace(".", "")
         
         # 1. Validation
-        broadcast_update(client_id, "Validation", "processing")
+        broadcast_update(owner, "Validation", "processing")
         start_time = time.time()
         validation = ValidationAgent(file_path, file_type=file_type).execute()
         duration_ms = int((time.time() - start_time) * 1000)
@@ -74,7 +88,7 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
         if validation["status"] == "failed":
             error_obj = validation.get("error_object")
             broadcast_update(
-                client_id, 
+                owner, 
                 "Validation", 
                 "failed", 
                 message=error_obj.get("message") if error_obj else "Validation failed",
@@ -99,7 +113,7 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
             return {"status": "failed", "step": "validation", "error_object": error_obj}
             
         broadcast_update(
-            client_id,
+            owner,
             "Validation",
             "completed",
             results={
@@ -125,54 +139,54 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
                 raise ValueError(f"Unsupported file type: {file_type}")
         
         # 2. Schema Detection
-        broadcast_update(client_id, "Schema Detection", "processing")
+        broadcast_update(owner, "Schema Detection", "processing")
         schema = SchemaAgent(df).execute()
         if schema["status"] == "failed":
-            broadcast_update(client_id, "Schema Detection", "failed", schema.get("reason", ""))
+            broadcast_update(owner, "Schema Detection", "failed", schema.get("reason", ""))
             return schema
-        broadcast_update(client_id, "Schema Detection", "completed")
+        broadcast_update(owner, "Schema Detection", "completed")
         
         # 3. EDA & Statistics
-        broadcast_update(client_id, "EDA & Statistics", "processing")
+        broadcast_update(owner, "EDA & Statistics", "processing")
         eda = EDAAgent(df).execute()
         if eda["status"] == "failed":
-            broadcast_update(client_id, "EDA & Statistics", "failed", eda.get("reason", ""))
+            broadcast_update(owner, "EDA & Statistics", "failed", eda.get("reason", ""))
             return eda
-        broadcast_update(client_id, "EDA & Statistics", "completed")
+        broadcast_update(owner, "EDA & Statistics", "completed")
         
         # 3.5. Data Cleaning Detection
-        broadcast_update(client_id, "Cleaning", "processing")
+        broadcast_update(owner, "Cleaning", "processing")
         cleaning_rec = CleaningAgent().detect_issues(schema.get("schema", []), eda)
-        broadcast_update(client_id, "Cleaning", "completed")
+        broadcast_update(owner, "Cleaning", "completed")
         
         # 4. ML Recommendation
-        broadcast_update(client_id, "ML Recommendation", "processing")
+        broadcast_update(owner, "ML Recommendation", "processing")
         ml = MLAgent(schema, eda).execute()
         if ml["status"] == "failed":
-            broadcast_update(client_id, "ML Recommendation", "failed", ml.get("reason", ""))
+            broadcast_update(owner, "ML Recommendation", "failed", ml.get("reason", ""))
             return ml
-        broadcast_update(client_id, "ML Recommendation", "completed")
+        broadcast_update(owner, "ML Recommendation", "completed")
         
         # 4.5. Visualization Recommendations
-        broadcast_update(client_id, "Visualizations", "processing")
+        broadcast_update(owner, "Visualizations", "processing")
         viz = VisualizationAgent(df, schema.get("schema", []), eda).execute()
-        broadcast_update(client_id, "Visualizations", "completed")
+        broadcast_update(owner, "Visualizations", "completed")
         
         # 5. LLM Prompting & Insight Generation
-        broadcast_update(client_id, "AI Insight Generation", "processing")
+        broadcast_update(owner, "AI Insight Generation", "processing")
         llm = LLMAgent(schema, eda, ml).execute()
         if llm["status"] == "failed":
-            broadcast_update(client_id, "AI Insight Generation", "failed", llm.get("reason", ""))
+            broadcast_update(owner, "AI Insight Generation", "failed", llm.get("reason", ""))
             return llm
         
         # Inject Warnings into AI insights report object
         if isinstance(llm, dict):
             llm["dataset_warnings"] = warnings
             
-        broadcast_update(client_id, "AI Insight Generation", "completed")
+        broadcast_update(owner, "AI Insight Generation", "completed")
         
         # 6. Feature Store Sync (Dummy status step)
-        broadcast_update(client_id, "Feature Store Sync", "completed")
+        broadcast_update(owner, "Feature Store Sync", "completed")
         
         results = {
             "schema": schema.get("schema", []),
@@ -208,8 +222,8 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
             
         logger.info("workflow_completed", file_path=file_path)
         
-        # Broadcast workflow complete event with the final results
-        broadcast_update(client_id, "", "", type_="workflow_complete", results=results)
+        # Broadcast workflow complete event with only dataset_id (client fetches results via authenticated GET)
+        broadcast_update(owner, "", "", type_="workflow_complete", extra={"dataset_id": dataset_id})
         
         return {
             "status": "success",
@@ -229,7 +243,7 @@ def process_dataset(file_path: str, client_id: str, dataset_id: Optional[str] = 
         ).model_dump()
         
         broadcast_update(
-            client_id, 
+            owner, 
             "Pipeline", 
             "failed", 
             message=str(unexpected_error.get("message", "An unexpected server error occurred.")), 
