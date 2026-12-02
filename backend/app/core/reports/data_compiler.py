@@ -257,10 +257,13 @@ def compile_report_data(dataset: Dict[str, Any], report_type: str = "technical")
 
 def generate_filename(base_name: str, report_type: str, fmt: str, now: Optional[datetime] = None) -> str:
     """Generate a professional, collision-resistant filename."""
+    from app.core.upload_guard import safe_display_name
+
     if now is None:
         now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y-%m-%d_%H-%M")
-    clean_base = base_name.replace(" ", "_").replace(",", "")
+    safe_base = safe_display_name(base_name)
+    clean_base = os.path.splitext(safe_base)[0].replace(" ", "_").replace(",", "") or "dataset"
     rtype = report_type.title()  # "Technical" or "Executive"
     ext_map = {"html": "html", "pdf": "pdf", "markdown": "md", "json": "json"}
     ext = ext_map.get(fmt, fmt)

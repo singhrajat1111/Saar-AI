@@ -22,7 +22,7 @@ https://saar-ai.vercel.app
 5. Render provisions:
    - `saar-ai-redis`
    - `saar-ai-backend`
-   - persistent disk mounted at `/var/data/saar-ai`
+   - Note: on Render's free plan, the filesystem (`/tmp/saar_ai_storage`) is ephemeral — uploaded datasets are cleared on redeploy or restart (and automatically purged after `RETENTION_HOURS`, default 24h). Persistent disks require a paid Render plan.
 
 Backend health check:
 

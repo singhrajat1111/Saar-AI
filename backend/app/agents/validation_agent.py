@@ -20,7 +20,7 @@ class ValidationAgent:
         
         if self.file_type == "csv":
             self.connector = CSVConnector()
-        elif self.file_type in ["xlsx", "xls"]:
+        elif self.file_type == "xlsx":
             self.connector = ExcelConnector()
         else:
             self.connector = None
@@ -52,7 +52,7 @@ class ValidationAgent:
                 code=ValidationCode.UNSUPPORTED_FILE,
                 message=(
                     "Unsupported file format. Please upload a CSV (.csv) or Excel "
-                    "(.xlsx, .xls) file."
+                    "(.xlsx) file."
                 ),
                 recovery=DatasetValidator.get_recovery_guidance(ValidationCode.UNSUPPORTED_FILE),
             ).model_dump()

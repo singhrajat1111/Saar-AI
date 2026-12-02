@@ -1,0 +1,177 @@
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+
+def test_tenant_isolation(client, two_users, tiny_csv):  # C1
+    a, b = two_users
+    r = client.post("/api/upload", files={"file": ("a.csv", tiny_csv, "text/csv")}, headers=a)
+    assert r.status_code in (200, 202)
+    ds = r.json()["dataset_id"]
+    assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 200
+    assert client.get(f"/api/datasets/{ds}", headers=b).status_code == 404
+    assert client.get("/api/datasets", headers=b).json() == []
+    assert client.get(f"/api/datasets/{ds}").status_code == 401
+    for path in ("download", "preview", "report"):
+        assert client.get(f"/api/datasets/{ds}/{path}", headers=b).status_code == 404
+
+
+def test_explain_rate_limit_and_size(client, two_users):  # C2
+    a, _ = two_users
+    big = {"type": "insight", "payload": {"x": "a" * 60_000}}
+    assert client.post("/api/ai/explain", json=big, headers=a).status_code == 413
+
+    small = {"type": "insight", "payload": {"summary": "ok"}}
+    for _ in range(29):
+        resp = client.post("/api/ai/explain", json=small, headers=a)
+        assert resp.status_code != 429
+    assert client.post("/api/ai/explain", json=small, headers=a).status_code == 429
+
+
+def test_ws_requires_token(client):  # C1, M8
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/ws", headers={"origin": "http://localhost:3000"}) as ws:
+            ws.send_json({"token": "bad"})
+            ws.receive_text()
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/ws", headers={"origin": "https://evil.example"}) as ws:
+            ws.receive_text()
+
+
+def test_upload_too_large(client, two_users, monkeypatch):  # H2
+    import app.core.upload_guard as g
+    monkeypatch.setattr(g, "MAX_UPLOAD_BYTES", 1024)
+    a, _ = two_users
+    r = client.post("/api/upload", files={"file": ("big.csv", b"x,y\n" + b"1,2\n" * 2000)}, headers=a)
+    assert r.status_code == 413
+
+
+def test_zip_bomb_rejected(zip_bomb_xlsx):  # H2
+    from fastapi import HTTPException
+    from app.core.upload_guard import check_xlsx_zip
+    with pytest.raises(HTTPException):
+        check_xlsx_zip(str(zip_bomb_xlsx))
+
+
+def test_clean_rejects_bad_ops(client, two_users, tiny_csv):  # M4
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    r = client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "rm -rf"}]}, headers=a)
+    assert r.status_code == 422
+
+
+def test_delete_removes_data(client, two_users, tiny_csv):  # H4
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    assert client.delete(f"/api/datasets/{ds}", headers=a).status_code == 204
+    assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 404
+
+
+def test_cleaning_keeps_original(client, two_users, tiny_csv):  # H6
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    before = open(meta["original_path"], "rb").read()
+    client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a)
+    assert open(meta["original_path"], "rb").read() == before
+
+
+def test_concurrent_updates_and_retention(client, two_users, tiny_csv):  # H4, H5
+    import threading
+    from app.core.dataset_store import DatasetStore
+
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
+
+    def worker(tid: int):
+        for i in range(25):
+            DatasetStore.update_dataset(ds, {f"k_{tid}_{i}": i})
+
+    threads = [threading.Thread(target=worker, args=(t,)) for t in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    for tid in range(6):
+        for i in range(25):
+            assert meta[f"k_{tid}_{i}"] == i
+
+    assert DatasetStore.purge_older_than(0) >= 1
+    assert client.get(f"/api/datasets/{ds}", headers=a).status_code == 404
+
+
+def test_reports_escape_hostile_headers(client, two_users, evil_csv):  # H3, M5, M6
+    a, _ = two_users
+    ds = client.post("/api/upload", files={"file": ('x"\r\n.csv', evil_csv)}, headers=a).json()["dataset_id"]
+    html = client.get(f"/api/datasets/{ds}/report?format=html", headers=a)
+    assert b"<script>alert(1)</script>" not in html.content
+    assert "nosniff" in html.headers.get("x-content-type-options", "")
+    assert "\r" not in html.headers["content-disposition"] and '"\r' not in html.headers["content-disposition"]
+    pdf = client.get(f"/api/datasets/{ds}/report?format=pdf", headers=a)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    md = client.get(f"/api/datasets/{ds}/report?format=markdown", headers=a).text
+    assert "<script>" not in md
+
+
+def test_no_provider_body_in_errors(client, two_users):  # M2
+    a, _ = two_users
+    r = client.get("/api/datasets/does-not-exist/preview", headers=a)
+    assert "Traceback" not in r.text and "Exception" not in r.text
+
+
+def test_download_neutralizes_formulas(client, two_users):  # L1
+    a, _ = two_users
+    csv_bytes = b"name,note\nAlice,=HYPERLINK(\"http://evil\")\n"
+    ds = client.post("/api/upload", files={"file": ("f.csv", csv_bytes)}, headers=a).json()["dataset_id"]
+    dl = client.get(f"/api/datasets/{ds}/download", headers=a)
+    assert dl.status_code == 200
+    assert b"'=HYPERLINK" in dl.content
+
+
+def test_llm_hygiene_and_prompt_sanitization(monkeypatch):  # M1, M3
+    from app.services.ai.prompt_builder import sanitize_payload, format_untrusted_data
+    from app.services.ai.gemini import GeminiProvider
+
+    monkeypatch.delenv("SEND_SAMPLE_VALUES", raising=False)
+    cleaned = sanitize_payload({"col": "val\x00\n", "top_values": ["secret_name"], "count": 5})
+    assert "top_values" not in cleaned
+    assert cleaned["col"] == "val  "
+    wrapped = format_untrusted_data({"col": "x"})
+    assert "<data>" in wrapped and "</data>" in wrapped
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        return FakeResp()
+
+    monkeypatch.setattr("requests.post", fake_post)
+    GeminiProvider("secret-api-key").generate_explanation("hello")
+    assert "secret-api-key" not in captured["url"]
+    assert captured["headers"].get("x-goog-api-key") == "secret-api-key"
+
+
+def test_upload_use_ai_opt_out(client, two_users, tiny_csv, monkeypatch):  # M3
+    called = []
+    monkeypatch.setattr(
+        "app.services.ai.gemini.GeminiProvider.generate_explanation",
+        lambda self, p: called.append(p) or "{}",
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+    a, _ = two_users
+    r = client.post(
+        "/api/upload",
+        files={"file": ("a.csv", tiny_csv, "text/csv")},
+        data={"use_ai": "false"},
+        headers=a,
+    )
+    assert r.status_code == 202
+    assert called == []

@@ -12,10 +12,6 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: bash start.sh
     healthCheckPath: /health
-    disk:
-      name: saar-ai-storage
-      mountPath: /var/data/saar-ai
-      sizeGB: 1
     envVars:
       - key: REDIS_URL
         fromService:
@@ -23,7 +19,7 @@ services:
           name: saar-ai-redis
           property: connectionString
       - key: SAAR_STORAGE_DIR
-        value: /var/data/saar-ai
+        value: /tmp/saar_ai_storage
       - key: CORS_ORIGINS
         sync: false
       - key: GEMINI_API_KEY

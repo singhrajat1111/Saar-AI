@@ -14,12 +14,15 @@ import {
   FileSpreadsheet, 
   ArrowRight,
   Sparkles,
-  HelpCircle
+  HelpCircle,
+  Trash2,
+  RotateCcw
 } from "lucide-react";
 import axios from "axios";
 import Link from "next/link";
 import { AIExplainModal } from "@/components/ui/ai-explain-modal";
 import { apiUrl } from "@/lib/api";
+import { authedFetch, downloadWithAuth, getSessionToken } from "@/lib/session";
 
 interface PreviewData {
   columns: string[];
@@ -28,10 +31,12 @@ interface PreviewData {
 }
 
 export default function DatasetsPage() {
-  const { datasetId, datasetResults, setDatasetResults } = useDatasetStore();
+  const { datasetId, datasetResults, setDatasetResults, reset } = useDatasetStore();
   const [previewData, setPreviewData] = useState<PreviewData | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [selectedOps, setSelectedOps] = useState<Record<string, boolean>>({});
   const [cleaningError, setCleaningError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"preview" | "profiles" | "tests">("preview");
@@ -49,7 +54,10 @@ export default function DatasetsPage() {
     const fetchPreview = async () => {
       setLoadingPreview(true);
       try {
-        const res = await axios.get(apiUrl(`/api/datasets/${datasetId}/preview`));
+        const token = await getSessionToken();
+        const res = await axios.get(apiUrl(`/api/datasets/${datasetId}/preview`), {
+          headers: { "X-Session-Token": token },
+        });
         setPreviewData(res.data);
       } catch (err) {
         console.error("Failed to fetch dataset preview", err);
@@ -60,18 +68,6 @@ export default function DatasetsPage() {
 
     fetchPreview();
   }, [datasetId, datasetResults]); // Reload preview if dataset results change (e.g. after cleaning)
-
-  // Initialize selected operations when recommendations load
-  useEffect(() => {
-    if (!datasetResults || !datasetResults.cleaning_recommendations) return;
-    
-    const recs = datasetResults.cleaning_recommendations as any[];
-    const initialOps: Record<string, boolean> = {};
-    recs.forEach((rec) => {
-      initialOps[rec.id] = true; // select all by default
-    });
-    setSelectedOps(initialOps);
-  }, [datasetResults]);
 
   if (!datasetId || !datasetResults) {
     return (
@@ -99,7 +95,7 @@ export default function DatasetsPage() {
   const scoreReasons = aiInsights.quality_score_reasons || [];
 
   const handleToggleOp = (id: string) => {
-    setSelectedOps((prev) => ({ ...prev, [id]: !prev[id] }));
+    setSelectedOps((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
   };
 
   const handleApplyCleaning = async () => {
@@ -108,7 +104,7 @@ export default function DatasetsPage() {
 
     // Format list of operations based on selected checkboxes
     const opsToApply = recommendations
-      .filter((rec) => selectedOps[rec.id])
+      .filter((rec) => selectedOps[rec.id] ?? true)
       .map((rec) => {
         const payloadOp: Record<string, any> = {
           type: rec.type,
@@ -128,9 +124,11 @@ export default function DatasetsPage() {
     }
 
     try {
+      const token = await getSessionToken();
       const response = await axios.post(
         apiUrl(`/api/datasets/${datasetId}/clean`),
-        { operations: opsToApply }
+        { operations: opsToApply },
+        { headers: { "X-Session-Token": token } }
       );
       setDatasetResults(response.data);
     } catch (err: any) {
@@ -138,6 +136,37 @@ export default function DatasetsPage() {
       setCleaningError(err.response?.data?.detail || "Failed to execute data cleaning.");
     } finally {
       setCleaning(false);
+    }
+  };
+
+  const handleDeleteDataset = async () => {
+    if (!datasetId) return;
+    setDeleting(true);
+    try {
+      const res = await authedFetch(`/api/datasets/${datasetId}`, { method: "DELETE" });
+      if (res.ok) {
+        reset();
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleResetToOriginal = async () => {
+    if (!datasetId) return;
+    setResetting(true);
+    setCleaningError(null);
+    try {
+      const res = await authedFetch(`/api/datasets/${datasetId}/reset`, { method: "POST" });
+      if (res.ok) {
+        setDatasetResults(await res.json());
+      } else {
+        setCleaningError("Failed to reset dataset to original.");
+      }
+    } catch {
+      setCleaningError("Failed to reset dataset to original.");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -161,13 +190,42 @@ export default function DatasetsPage() {
             Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span>
           </p>
         </div>
-        <a 
-          href={apiUrl(`/api/datasets/${datasetId}/download`)}
-          className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm"
-        >
-          <FileSpreadsheet className="h-4 w-4" /> Download Dataset
-        </a>
+        <div className="flex items-center gap-2">
+          {(datasetResults.cleaning_history?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={handleResetToOriginal}
+              className="px-3 py-2 text-sm font-medium rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" /> {resetting ? "Resetting..." : "Reset to Original"}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDeleteDataset}
+            className="px-3 py-2 text-sm font-medium rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" /> {deleting ? "Deleting..." : "Delete my data"}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              downloadWithAuth(
+                `/api/datasets/${datasetId}/download`,
+                datasetResults.filename || "dataset.csv"
+              )
+            }
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> Download Dataset
+          </button>
+        </div>
       </div>
+      <p className="text-xs text-muted-foreground -mt-4">
+        Uploaded datasets are stored temporarily and automatically deleted after 24 hours.
+      </p>
 
       {/* Grid: Quality Score & Cleaning Panel */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -240,7 +298,7 @@ export default function DatasetsPage() {
                     <input 
                       type="checkbox"
                       id={rec.id}
-                      checked={!!selectedOps[rec.id]}
+                      checked={selectedOps[rec.id] ?? true}
                       onChange={() => handleToggleOp(rec.id)}
                       className="mt-1 h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary"
                     />
@@ -274,11 +332,11 @@ export default function DatasetsPage() {
           {recommendations.length > 0 && (
             <div className="mt-6 border-t border-border/50 pt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <span className="text-xs text-muted-foreground">
-                Selected: {Object.values(selectedOps).filter(Boolean).length} / {recommendations.length} fixes
+                Selected: {recommendations.filter((rec) => selectedOps[rec.id] ?? true).length} / {recommendations.length} fixes
               </span>
               <button 
                 onClick={handleApplyCleaning}
-                disabled={cleaning || Object.values(selectedOps).filter(Boolean).length === 0}
+                disabled={cleaning || recommendations.filter((rec) => selectedOps[rec.id] ?? true).length === 0}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {cleaning ? (

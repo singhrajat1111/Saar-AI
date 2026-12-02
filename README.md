@@ -1,4 +1,4 @@
-# 🚀 SAAR AI v1.0
+# 🚀 SAAR AI v1.1.0
 ### Discover the Essence of Your Data
 
 SAAR AI is an AI-powered data analyst that automatically validates, cleans, analyzes, and explains datasets in a single workflow.
@@ -77,13 +77,12 @@ Generates:
 
 ### 🤖 Machine Learning Recommendations
 
-Automatically identifies:
+Heuristic-based suggestions (never trains models):
 
-- Recommended ML task
-- Suggested algorithms
-- Target variable
-- Feature information
-- Modeling recommendations
+- Suggested ML task (classification / regression / clustering)
+- Suggested candidate algorithms
+- Heuristic target column suggestions (based on column name patterns and cardinality)
+- Modeling readiness & reliability caveats
 
 ---
 
@@ -125,8 +124,6 @@ Live processing timeline:
 ✔ ML Recommendation
 
 ✔ AI Insight Generation
-
-✔ Feature Store Sync
 
 ✔ Report Generation
 
@@ -266,6 +263,27 @@ The goal is to automate the repetitive work of a data analyst while keeping resu
 - Time Series Forecasting
 - AutoML
 - Enterprise Integrations
+
+---
+
+## 📐 How the Quality Score Works
+
+Every dataset starts at **100** and receives deterministic deductions based on EDA findings:
+- **Missing values:** up to `-25` (`min(25, missing_pct * 0.5)`)
+- **Duplicate rows:** up to `-15` (`min(15, 3 + dup_pct * 0.5)`)
+- **Empty columns:** up to `-20` (`min(20, len(empty_cols) * 8)`)
+- **Constant columns:** up to `-15` (`min(15, len(constant_cols) * 4)`)
+- **Numerical outliers:** up to `-10` (`min(10, outlier_pct * 0.2)`)
+- **Multicollinearity:** deductions for highly correlated feature pairs
+
+---
+
+## 🔒 Limitations & Privacy
+
+- **Retention:** Uploaded datasets and analysis results are isolated to your session (`X-Session-Token`) and automatically purged after **24 hours** (`RETENTION_HOURS`), or immediately via **Delete my data**.
+- **File Limits:** `.csv` and `.xlsx` files up to `25 MB` (`MAX_UPLOAD_MB`), `500,000` rows, and `500` columns.
+- **Third-Party AI:** When AI narration is enabled (`use_ai=true`), only aggregate schema and statistical summaries are sent to Google Gemini or OpenAI (sample/top values are omitted by default unless `SEND_SAMPLE_VALUES=true`). Uncheck **Use AI narration** on upload to run purely on the local Python rule engine.
+- **ML Scope:** SAAR suggests candidate tasks and target columns heuristically; it does not train or evaluate models.
 
 ---
 

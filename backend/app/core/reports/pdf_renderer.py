@@ -46,6 +46,15 @@ CONTENT_W = W - 2 * MARGIN
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
+def _e(s) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def P(text, style):
+    """Paragraph with untrusted text escaped for ReportLab XML markup."""
+    return Paragraph(_e(text), style)
+
+
 def _score_color(score: int) -> "HexColor":
     if score >= 80: return C_GREEN
     if score >= 60: return C_AMBER
@@ -107,10 +116,10 @@ def _cover_page(d: ReportData, report_label: str, st: dict) -> List:
     # Dark cover background drawn via canvas — we approximate with a large blue spacer table
     cover_data = [
         [Paragraph("SAAR", st["cover_title"])],
-        [Paragraph(report_label, st["cover_sub"])],
+        [P(report_label, st["cover_sub"])],
         [Spacer(1, 8 * mm)],
-        [Paragraph(d.filename, st["cover_file"])],
-        [Paragraph(f"Generated {d.generated_at_display}", st["cover_sub"])],
+        [P(d.filename, st["cover_file"])],
+        [P(f"Generated {d.generated_at_display}", st["cover_sub"])],
         [Spacer(1, 12 * mm)],
     ]
     cover_tbl = Table(cover_data, colWidths=[CONTENT_W])
@@ -225,10 +234,6 @@ def _add_limitations_section(story: List, d: ReportData, st: dict):
     story.append(Spacer(1, 6 * mm))
 
 
-def _e(s) -> str:
-    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
 # ── Technical PDF ─────────────────────────────────────────────────────────────
 
 def render_technical(d: ReportData) -> bytes:
@@ -256,7 +261,7 @@ def render_technical(d: ReportData) -> bytes:
         ("File Format", d.file_format.upper()),
     ], st))
     story.append(Spacer(1, 8 * mm))
-    story.append(Paragraph(d.executive_summary, st["body"]))
+    story.append(P(d.executive_summary, st["body"]))
     story.append(Spacer(1, 6 * mm))
 
     # Limitations
@@ -271,16 +276,16 @@ def render_technical(d: ReportData) -> bytes:
         f'<font size="10"><b>Score: <font color="{score_col.hexval()}">{sc}/100</font> — {status}</b></font>',
         st["body"]
     ))
-    story.append(Paragraph(d.quality_explanation, st["body"]))
+    story.append(P(d.quality_explanation, st["body"]))
     for r in d.quality_reasons:
-        story.append(Paragraph(f"• {r}", st["bullet"]))
+        story.append(P(f"• {r}", st["bullet"]))
     story.append(Spacer(1, 6 * mm))
 
     # 3. Cleaning
     story.extend(_section_header("3. Cleaning Summary", st))
     if d.cleaning_history:
         for i, h in enumerate(d.cleaning_history, 1):
-            story.append(Paragraph(f"<b>Pipeline #{i} — {h.get('timestamp','')}</b>", st["h3"]))
+            story.append(Paragraph(f"<b>Pipeline #{i} — {_e(h.get('timestamp',''))}</b>", st["h3"]))
             tdata = [["Operation", "Column", "Strategy"]]
             for op in h.get("operations", []):
                 tdata.append([
@@ -397,7 +402,7 @@ def render_technical(d: ReportData) -> bytes:
     if not d.can_model:
         action_str = ", ".join(d.reliability_actions)
         story.append(Paragraph(f'<font color="{C_RED.hexval()}"><b>Modeling is not recommended due to limited sample size: {_e(d.reliability_explanation)}</b></font>', st["body"]))
-        story.append(Paragraph(f"Recommended actions: {action_str}", st["body"]))
+        story.append(P(f"Recommended actions: {action_str}", st["body"]))
     elif d.potential_targets:
         for t in d.potential_targets:
             story.append(Paragraph(
@@ -416,7 +421,7 @@ def render_technical(d: ReportData) -> bytes:
 
     # 10. Methodology
     story.extend(_section_header("10. Methodology", st))
-    story.append(Paragraph(d.methodology, st["methodology"]))
+    story.append(P(d.methodology, st["methodology"]))
     story.append(Spacer(1, 6 * mm))
 
     # 11. Final Summary
@@ -455,7 +460,7 @@ def render_executive(d: ReportData) -> bytes:
         ("Key Findings", str(len(d.key_findings))),
     ], st))
     story.append(Spacer(1, 8 * mm))
-    story.append(Paragraph(d.executive_summary, st["body"]))
+    story.append(P(d.executive_summary, st["body"]))
     story.append(Spacer(1, 6 * mm))
 
     # Limitations
@@ -468,7 +473,7 @@ def render_executive(d: ReportData) -> bytes:
         f'<font size="11"><b>Score: <font color="{sc_col.hexval()}">{sc}/100</font> — {status}</b></font>',
         st["body"]
     ))
-    story.append(Paragraph(d.quality_explanation, st["body"]))
+    story.append(P(d.quality_explanation, st["body"]))
     for r in d.quality_reasons[:5]:
         story.append(Paragraph(f"• {_e(r)}", st["bullet"]))
     story.append(Spacer(1, 6 * mm))
@@ -517,7 +522,7 @@ def render_executive(d: ReportData) -> bytes:
     if not d.can_model:
         action_str = ", ".join(d.reliability_actions)
         story.append(Paragraph(f'<font color="{C_RED.hexval()}"><b>Modeling is not recommended due to limited sample size: {_e(d.reliability_explanation)}</b></font>', st["body"]))
-        story.append(Paragraph(f"Recommended actions: {action_str}", st["body"]))
+        story.append(P(f"Recommended actions: {action_str}", st["body"]))
     elif d.potential_targets:
         for t in d.potential_targets:
             story.append(Paragraph(
@@ -534,7 +539,7 @@ def render_executive(d: ReportData) -> bytes:
 
     # 7. Methodology
     story.extend(_section_header("7. Methodology", st))
-    story.append(Paragraph(d.methodology, st["methodology"]))
+    story.append(P(d.methodology, st["methodology"]))
     story.append(Spacer(1, 6 * mm))
 
     # 8. Final Summary

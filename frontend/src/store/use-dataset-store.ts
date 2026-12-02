@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { create } from "zustand";
 
 export interface TimelineStep {
@@ -53,7 +54,6 @@ const INITIAL_TIMELINE: TimelineStep[] = [
   { name: "ML Recommendation", status: "pending" },
   { name: "Visualizations", status: "pending" },
   { name: "AI Insight Generation", status: "pending" },
-  { name: "Feature Store Sync", status: "pending" },
 ];
 
 export const useDatasetStore = create<DatasetState>((set) => ({

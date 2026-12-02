@@ -2,46 +2,38 @@
 
 ## Overview
 This document provides the commands to run each part of the SAAR AI application:
-- Database (PostgreSQL with pgvector)
-- Redis (for WebSocket pub/sub)
+- Redis (for rate limiting and WebSocket pub/sub)
 - Backend server (FastAPI/Uvicorn)
 - Frontend dev server (Next.js)
 
 ## Services
 
-### 1. Database (PostgreSQL)
-If using Docker/Podman:
+### 1. Redis
+Using Docker Compose (binds to `127.0.0.1:6379` only):
 ```bash
-docker run -d --name saarai-db -p 5432:5432 -e POSTGRES_USER=saar -e POSTGRES_PASSWORD=saar -e POSTGRES_DB=saar_db pgvector/pgvector:pg16
+docker compose up -d redis
 ```
-
-### 2. Redis (Native Service)
+Or via local service:
 ```bash
-# On Linux with systemd
-sudo systemctl start redis
-
-# Or manually
 redis-server
 ```
 
-### 3. Backend Server
-From the `/home/rajatsingh/Desktop/Saar-AI/backend` directory:
+### 2. Backend Server
+From the `backend/` directory:
 ```bash
-source venv/bin/activate
-uvicorn main:app --host 0.0.0.0 --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers
 ```
 For development with auto-reload:
 ```bash
 uvicorn main:app --reload --port 8000
 ```
 
-### 4. Frontend Dev Server
-From the `/home/rajatsingh/Desktop/Saar-AI/frontend` directory:
+### 3. Frontend Dev Server
+From the `frontend/` directory:
 ```bash
 npm run dev
 ```
 
 ## Notes
-- Ensure the `.env` file is configured with the correct `REDIS_URL` and database connection string.
-- The application no longer uses Celery; all processing happens synchronously within the API request.
-- WebSocket updates are still powered by Redis pub/sub, so Redis must be running.
+- Copy `backend/.env.example` to `backend/.env` and set `REDIS_URL` (and optionally `GEMINI_API_KEY` or `OPENAI_API_KEY`).
+- Dataset processing runs asynchronously via FastAPI `BackgroundTasks` with WebSocket progress updates powered by Redis pub/sub.

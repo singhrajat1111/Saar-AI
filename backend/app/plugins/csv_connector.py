@@ -48,8 +48,18 @@ class CSVConnector(BaseDataConnector):
             except Exception:
                 raw_headers = []
                 
-            df = pd.read_csv(source, **kwargs)
-            from app.core.dataset_validator import DatasetValidator
+            from app.core.upload_guard import MAX_ROWS, MAX_COLS
+            df = pd.read_csv(source, nrows=MAX_ROWS + 1, **kwargs)
+            from app.core.dataset_validator import DatasetValidator, ValidationErrorModel, ValidationCode
+            if len(df) > MAX_ROWS or len(df.columns) > MAX_COLS:
+                return {
+                    "is_valid": False,
+                    "error_object": ValidationErrorModel(
+                        code=ValidationCode.CORRUPTED_FILE,
+                        message=f"Dataset exceeds maximum allowed dimensions ({MAX_ROWS:,} rows or {MAX_COLS} columns).",
+                        recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
+                    ).model_dump()
+                }
             is_valid, validation_error, warnings = DatasetValidator.validate(df, raw_headers)
             
             if not is_valid and validation_error:
@@ -63,7 +73,8 @@ class CSVConnector(BaseDataConnector):
                 "columns": df.columns.tolist(),
                 "inferred_types": {col: str(dtype) for col, dtype in df.dtypes.items()},
                 "is_valid": True,
-                "warnings": [w.model_dump() for w in warnings]
+                "warnings": [w.model_dump() for w in warnings],
+                "dataframe": df,
             }
         except pd.errors.EmptyDataError:
             from app.core.dataset_validator import ValidationErrorModel, ValidationCode, DatasetValidator
@@ -88,13 +99,13 @@ class CSVConnector(BaseDataConnector):
                     recovery=DatasetValidator.get_recovery_guidance(ValidationCode.INVALID_ENCODING),
                 ).model_dump()
             }
-        except Exception as e:
+        except Exception:
             from app.core.dataset_validator import ValidationErrorModel, ValidationCode, DatasetValidator
             return {
                 "is_valid": False,
                 "error_object": ValidationErrorModel(
                     code=ValidationCode.CORRUPTED_FILE,
-                    message=f"Corrupted CSV structure: {str(e)}",
+                    message="The CSV file structure appears corrupted and could not be parsed.",
                     recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
                 ).model_dump()
             }
