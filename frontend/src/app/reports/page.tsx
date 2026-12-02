@@ -214,7 +214,7 @@ export default function ReportsPage() {
                   {historyItem.operations.map((op: any, j: number) => (
                     <li key={j} className="font-mono">
                       Applied: <span className="text-primary font-bold">{op.type}</span> 
-                      {op.column && <> on column <span className="font-semibold text-yellow-400">'{op.column}'</span></>}
+                      {op.column && <> on column <span className="font-semibold text-yellow-400">&apos;{op.column}&apos;</span></>}
                       {op.strategy && <> (strategy: <span className="italic">{op.strategy}</span>)</>}
                     </li>
                   ))}

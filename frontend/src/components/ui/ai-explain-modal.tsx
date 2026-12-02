@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
@@ -169,17 +170,7 @@ export function AIExplainModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, type, level, payload]);
-
-  // Reset state on close
-  useEffect(() => {
-    if (!isOpen) {
-      setExplanation(null);
-      setError(null);
-      setLoading(false);
-      setShowEvidence(false);
-    }
-  }, [isOpen]);
+  }, [isOpen, type, level, payload, datasetId]);
 
   if (!isOpen) return null;
 

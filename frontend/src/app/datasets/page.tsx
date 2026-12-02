@@ -69,18 +69,6 @@ export default function DatasetsPage() {
     fetchPreview();
   }, [datasetId, datasetResults]); // Reload preview if dataset results change (e.g. after cleaning)
 
-  // Initialize selected operations when recommendations load
-  useEffect(() => {
-    if (!datasetResults || !datasetResults.cleaning_recommendations) return;
-    
-    const recs = datasetResults.cleaning_recommendations as any[];
-    const initialOps: Record<string, boolean> = {};
-    recs.forEach((rec) => {
-      initialOps[rec.id] = true; // select all by default
-    });
-    setSelectedOps(initialOps);
-  }, [datasetResults]);
-
   if (!datasetId || !datasetResults) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[70vh] text-center p-8">
@@ -107,7 +95,7 @@ export default function DatasetsPage() {
   const scoreReasons = aiInsights.quality_score_reasons || [];
 
   const handleToggleOp = (id: string) => {
-    setSelectedOps((prev) => ({ ...prev, [id]: !prev[id] }));
+    setSelectedOps((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
   };
 
   const handleApplyCleaning = async () => {
@@ -116,7 +104,7 @@ export default function DatasetsPage() {
 
     // Format list of operations based on selected checkboxes
     const opsToApply = recommendations
-      .filter((rec) => selectedOps[rec.id])
+      .filter((rec) => selectedOps[rec.id] ?? true)
       .map((rec) => {
         const payloadOp: Record<string, any> = {
           type: rec.type,
@@ -310,7 +298,7 @@ export default function DatasetsPage() {
                     <input 
                       type="checkbox"
                       id={rec.id}
-                      checked={!!selectedOps[rec.id]}
+                      checked={selectedOps[rec.id] ?? true}
                       onChange={() => handleToggleOp(rec.id)}
                       className="mt-1 h-4 w-4 rounded border-border text-primary focus:ring-primary/20 accent-primary"
                     />
@@ -344,11 +332,11 @@ export default function DatasetsPage() {
           {recommendations.length > 0 && (
             <div className="mt-6 border-t border-border/50 pt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <span className="text-xs text-muted-foreground">
-                Selected: {Object.values(selectedOps).filter(Boolean).length} / {recommendations.length} fixes
+                Selected: {recommendations.filter((rec) => selectedOps[rec.id] ?? true).length} / {recommendations.length} fixes
               </span>
               <button 
                 onClick={handleApplyCleaning}
-                disabled={cleaning || Object.values(selectedOps).filter(Boolean).length === 0}
+                disabled={cleaning || recommendations.filter((rec) => selectedOps[rec.id] ?? true).length === 0}
                 className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors inline-flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {cleaning ? (

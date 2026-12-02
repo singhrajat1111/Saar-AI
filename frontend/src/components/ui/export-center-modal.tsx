@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   X, 
   Code, 
@@ -28,27 +28,26 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
   const [reportType, setReportType] = useState<"technical" | "executive">("technical");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [previewName, setPreviewName] = useState("");
 
   const baseName = filename ? filename.split(".")[0] : "dataset";
 
   // Auto-generate preview filename based on options
-  useEffect(() => {
+  const previewName = useMemo(() => {
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     const timeStr = `${pad(now.getHours())}-${pad(now.getMinutes())}`;
     const cleanBase = baseName.replace(/\s+/g, "_").replace(/,/g, "");
-    
+
     if (format === "clean") {
       const ext = filename.split(".").pop() || "csv";
-      setPreviewName(`${cleanBase}_cleaned.${ext}`);
+      return `${cleanBase}_cleaned.${ext}`;
     } else if (format === "json") {
-      setPreviewName(`${cleanBase}_Report_${dateStr}_${timeStr}.json`);
+      return `${cleanBase}_Report_${dateStr}_${timeStr}.json`;
     } else {
       const rtype = reportType === "technical" ? "Technical" : "Executive";
       const ext = format === "markdown" ? "md" : format;
-      setPreviewName(`${cleanBase}_${rtype}_Report_${dateStr}_${timeStr}.${ext}`);
+      return `${cleanBase}_${rtype}_Report_${dateStr}_${timeStr}.${ext}`;
     }
   }, [format, reportType, baseName, filename]);
 
@@ -98,7 +97,7 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
       
       setLoading(false);
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Export failed:", err);
       setError("Failed to generate and download report. Please check if backend is running.");
       setLoading(false);

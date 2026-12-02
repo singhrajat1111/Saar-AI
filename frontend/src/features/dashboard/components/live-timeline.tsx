@@ -152,7 +152,7 @@ export function LiveTimeline() {
   }, [datasetId, validationError, updateTimeline, setDatasetResults, setUploading, setValidationError]);
 
   const failedStep = timeline.find((step) => step.status === "failed");
-  const errorObj = failedStep?.errorObject ?? (validationError?.raw as Record<string, any> | undefined);
+  const errorObj = failedStep?.errorObject ?? (validationError?.raw as Record<string, string | undefined> | undefined);
 
   // Failure card is visible whenever we have either a marked failed step
   // OR a validation error sitting in the store (covers the edge case where

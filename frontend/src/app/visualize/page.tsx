@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useDatasetStore } from "@/store/use-dataset-store";
 import { BarChart3, Database, ArrowRight, Info, Sparkles } from "lucide-react";
 import Link from "next/link";
@@ -21,13 +21,15 @@ import {
   Scatter
 } from "recharts";
 
+const emptySubscribe = () => () => {};
+
 // A small hook to prevent Next.js SSR hydration mismatch with Recharts
 function useMounted() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-  return mounted;
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 }
 
 export default function VisualizePage() {
