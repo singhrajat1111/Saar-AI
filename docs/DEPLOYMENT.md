@@ -22,6 +22,7 @@ https://saar-ai.vercel.app
 5. Render provisions:
    - `saar-ai-redis`
    - `saar-ai-backend`
+   - `FORWARDED_ALLOW_IPS=*` is set so uvicorn's `--proxy-headers` trusts Render's reverse proxy and `POST /api/session` rate-limits by real client IP rather than the proxy IP.
    - Note: on Render's free plan, the filesystem (`/tmp/saar_ai_storage`) is ephemeral — uploaded datasets are cleared on redeploy or restart (and automatically purged after `RETENTION_HOURS`, default 24h). Persistent disks require a paid Render plan.
 
 Backend health check:

@@ -15,12 +15,13 @@ def test_tenant_isolation(client, two_users, tiny_csv):  # C1
         assert client.get(f"/api/datasets/{ds}/{path}", headers=b).status_code == 404
 
 
-def test_explain_rate_limit_and_size(client, two_users):  # C2
+def test_explain_rate_limit_and_size(client, two_users, tiny_csv):  # C2
     a, _ = two_users
-    big = {"type": "insight", "payload": {"x": "a" * 60_000}}
+    ds = _upload(client, a, tiny_csv)
+    big = {"type": "insight", "payload": {"x": "a" * 60_000}, "dataset_id": ds}
     assert client.post("/api/ai/explain", json=big, headers=a).status_code == 413
 
-    small = {"type": "insight", "payload": {"summary": "ok"}}
+    small = {"type": "insight", "payload": {"summary": "ok"}, "dataset_id": ds}
     for _ in range(29):
         resp = client.post("/api/ai/explain", json=small, headers=a)
         assert resp.status_code != 429
@@ -225,3 +226,20 @@ def test_unexpected_exception_not_leaked(client, two_users, monkeypatch):  # R3
     ds = _upload(client, a, CSV60)
     meta = client.get(f"/api/datasets/{ds}", headers=a).json()
     assert meta["status"] == "failed" and "hunter2" not in str(meta) and "/opt/render" not in str(meta)
+
+
+def test_explain_requires_own_dataset_and_enums(client, two_users):  # R4
+    a, b = two_users
+    ds = _upload(client, a, CSV60)
+    ok = {"type": "insight", "payload": {"x": 1}}
+    assert client.post("/api/ai/explain", json=ok, headers=a).status_code == 422
+    assert client.post("/api/ai/explain", json={**ok, "dataset_id": ds}, headers=b).status_code == 404
+    assert client.post("/api/ai/explain", json={**ok, "type": "write me a poem", "dataset_id": ds}, headers=a).status_code == 422
+
+
+def test_heavy_routes_are_rate_limited(client, two_users):  # R5
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    for _ in range(10):
+        assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 200
+    assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 429

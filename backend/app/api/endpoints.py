@@ -94,7 +94,22 @@ class CleanRequest(BaseModel):
     operations: list[CleanOp] = Field(default_factory=list, max_length=100)
 
 
-@router.post("/session", dependencies=[Depends(per_ip("session", 20, 3600))])
+class ExplainRequest(BaseModel):
+    type: Literal[
+        "recommendation",
+        "chart",
+        "statistical_test",
+        "executive_summary",
+        "quality_score",
+        "insight",
+        "report",
+    ]
+    level: Literal["beginner", "intermediate", "expert"] = "intermediate"
+    payload: dict
+    dataset_id: str = Field(min_length=36, max_length=36)
+
+
+@router.post("/session", dependencies=[Depends(per_ip("session", 60, 3600))])
 async def create_session():
     """Issue an unguessable session bearer token."""
     return {"token": secrets.token_urlsafe(32)}
@@ -156,7 +171,7 @@ def get_dataset_details(dataset_id: str, owner: str = Depends(current_owner)):
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
 
-@router.get("/datasets/{dataset_id}/preview")
+@router.get("/datasets/{dataset_id}/preview", dependencies=[Depends(per_owner("preview", 300, 3600))])
 def get_dataset_preview(dataset_id: str, owner: str = Depends(current_owner)):
     """
     Returns the first 100 rows of the dataset as a list of dictionaries for table preview.
@@ -260,25 +275,26 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         logger.error("cleaning_endpoint_failed", dataset_id=dataset_id, error=str(e))
         raise HTTPException(status_code=500, detail="Failed to apply cleaning operations.")
 
-@router.delete("/datasets/{dataset_id}", status_code=204)
+@router.delete("/datasets/{dataset_id}", status_code=204, dependencies=[Depends(per_owner("delete", 60, 3600))])
 def delete_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     """Deletes a dataset and its physical files."""
     if not DatasetStore.delete(dataset_id, owner):
         raise HTTPException(status_code=404, detail="Dataset not found")
 
 
-@router.post("/datasets/{dataset_id}/reset")
+@router.post("/datasets/{dataset_id}/reset", dependencies=[Depends(per_owner("reset", 10, 3600))])
 def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     """Restores working copy from immutable original and re-runs the pipeline."""
     ds = DatasetStore.reset_to_original(dataset_id, owner)
     if not ds:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    process_dataset(ds["file_path"], owner, dataset_id, use_ai=bool(ds.get("use_ai", True)))
+    with _JOBS:
+        process_dataset(ds["file_path"], owner, dataset_id, use_ai=bool(ds.get("use_ai", True)))
     updated = DatasetStore.get_dataset(dataset_id, owner)
     return updated
 
 
-@router.get("/datasets/{dataset_id}/download")
+@router.get("/datasets/{dataset_id}/download", dependencies=[Depends(per_owner("download", 60, 3600))])
 def download_dataset(
     dataset_id: str,
     version: Literal["cleaned", "original"] = "cleaned",
@@ -320,7 +336,7 @@ def download_dataset(
 
     return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
 
-@router.get("/datasets/{dataset_id}/report")
+@router.get("/datasets/{dataset_id}/report", dependencies=[Depends(per_owner("report", 30, 3600))])
 def get_dataset_report(dataset_id: str, format: str = "html", report_type: str = "technical", owner: str = Depends(current_owner)):
     """
     Generates and returns the analytical report in HTML, PDF, Markdown, or JSON.
@@ -383,35 +399,23 @@ def get_dataset_report(dataset_id: str, format: str = "html", report_type: str =
         raise HTTPException(status_code=400, detail="Invalid format. Supported formats are html, pdf, markdown, json.")
 
 @router.post("/ai/explain", dependencies=[Depends(per_owner("explain", 30, 3600))])
-def explain_insight(payload: dict, owner: str = Depends(current_owner)):
+def explain_insight(body: ExplainRequest, owner: str = Depends(current_owner)):
     """
-    On-demand AI explanation endpoint. Accepts a JSON request with:
-    - type: string (e.g. recommendation, chart, statistical_test, executive_summary, quality_score, insight, report)
-    - level: string (beginner, intermediate, expert)
-    - payload: dict (the structured statistical JSON)
-    - dataset_id: string (optional, the active dataset ID)
+    On-demand AI explanation endpoint scoped to an owned dataset_id.
     """
-    if len(json.dumps(payload)) > MAX_EXPLAIN_BYTES:
+    if len(json.dumps(body.payload)) > MAX_EXPLAIN_BYTES:
         raise HTTPException(status_code=413, detail="Payload too large")
 
-    explanation_type = payload.get("type")
-    level = payload.get("level", "intermediate")
-    data = payload.get("payload")
-    dataset_id = payload.get("dataset_id")
-
-    if not explanation_type or data is None:
-        raise HTTPException(status_code=400, detail="Missing required fields: 'type' and 'payload' must be provided.")
-
-    ds = None
-    if dataset_id is not None:
-        ds = DatasetStore.get_dataset(dataset_id, owner)
-        if not ds:
-            raise HTTPException(status_code=404, detail="Dataset not found")
+    ds = DatasetStore.get_dataset(body.dataset_id, owner)
+    if not ds:
+        raise HTTPException(status_code=404, detail="Dataset not found")
 
     try:
         from app.services.ai.explanation_service import ExplanationService
-        use_ai = bool(ds.get("use_ai", True)) if ds else True
-        result = ExplanationService.explain(explanation_type, level, data, dataset_id, use_ai=use_ai)
+        use_ai = bool(ds.get("use_ai", True))
+        result = ExplanationService.explain(
+            body.type, body.level, body.payload, body.dataset_id, use_ai=use_ai
+        )
         return result
     except Exception as e:
         logger.error("ai_explain_endpoint_failed", error=str(e))

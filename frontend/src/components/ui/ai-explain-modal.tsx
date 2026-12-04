@@ -129,7 +129,7 @@ export function AIExplainModal({
   const { datasetId } = useDatasetStore();
 
   useEffect(() => {
-    if (!isOpen || !payload) return;
+    if (!isOpen || !payload || !datasetId) return;
     let cancelled = false;
 
     const fetchExplanation = async () => {
