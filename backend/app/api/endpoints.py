@@ -14,6 +14,7 @@ import pandas as pd
 import redis.asyncio as aioredis
 
 from app.core.auth import current_owner, owner_from_token
+from app.core.config import ALLOWED_ORIGINS
 from app.core.rate_limit import per_owner, per_ip
 from app.core.upload_guard import save_upload_capped, check_xlsx_zip, safe_display_name
 from app.workers.pipeline import process_dataset
@@ -436,14 +437,17 @@ def explain_insight(body: ExplainRequest, owner: str = Depends(current_owner)):
         raise HTTPException(status_code=500, detail="Failed to generate AI explanation.")
 
 
+_WS_CONNS: dict[str, int] = {}
+MAX_WS_PER_OWNER = 3
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """
     Authenticated WebSocket endpoint for the Live Analysis Timeline.
     Validates origin, authenticates via first JSON message {token},
-    and subscribes to Redis Pub/Sub for the session owner.
+    enforces MAX_WS_PER_OWNER, and subscribes to Redis Pub/Sub.
     """
-    from main import ALLOWED_ORIGINS
     origin = websocket.headers.get("origin")
     if origin not in ALLOWED_ORIGINS:
         await websocket.close(code=4403)
@@ -457,46 +461,57 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=4401)
         return
 
+    if _WS_CONNS.get(owner, 0) >= MAX_WS_PER_OWNER:
+        await websocket.close(code=4429)
+        return
+    _WS_CONNS[owner] = _WS_CONNS.get(owner, 0) + 1
+
     logger.info("ws_client_connected", owner=owner)
 
     pubsub = None
     redis_client = None
+    redis_task = None
     try:
-        redis_client = aioredis.Redis.from_url(REDIS_URL, decode_responses=True)
-        pubsub = redis_client.pubsub()
-        await pubsub.subscribe(f"saar_channel_{owner}")
-        logger.info("ws_redis_subscribed", channel=f"saar_channel_{owner}")
-    except Exception as e:
-        logger.error("ws_redis_connection_failed", error=str(e))
-        await websocket.close(code=1011)
-        return
+        try:
+            redis_client = aioredis.Redis.from_url(REDIS_URL, decode_responses=True)
+            pubsub = redis_client.pubsub()
+            await pubsub.subscribe(f"saar_channel_{owner}")
+            logger.info("ws_redis_subscribed", channel=f"saar_channel_{owner}")
+        except Exception as e:
+            logger.error("ws_redis_connection_failed", error=str(e))
+            await websocket.close(code=1011)
+            return
 
-    async def listen_redis():
+        async def listen_redis():
+            try:
+                while True:
+                    message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    if message and message["type"] == "message":
+                        data = message["data"] if isinstance(message["data"], str) else message["data"].decode("utf-8")
+                        await websocket.send_text(data)
+                    await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error("ws_listen_redis_error", error=str(e))
+
+        redis_task = asyncio.create_task(listen_redis())
+
         try:
             while True:
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message and message["type"] == "message":
-                    data = message["data"] if isinstance(message["data"], str) else message["data"].decode("utf-8")
-                    await websocket.send_text(data)
-                await asyncio.sleep(0.01)
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.error("ws_listen_redis_error", error=str(e))
-
-    redis_task = asyncio.create_task(listen_redis())
-
-    try:
-        while True:
-            data = await asyncio.wait_for(websocket.receive_text(), timeout=300)
-            if data == "ping":
-                await websocket.send_text("pong")
-    except (WebSocketDisconnect, asyncio.TimeoutError):
-        logger.info("ws_client_disconnected", owner=owner)
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=300)
+                if data == "ping":
+                    await websocket.send_text("pong")
+        except (WebSocketDisconnect, asyncio.TimeoutError):
+            logger.info("ws_client_disconnected", owner=owner)
     finally:
-        redis_task.cancel()
+        if redis_task:
+            redis_task.cancel()
         if pubsub:
             await pubsub.unsubscribe(f"saar_channel_{owner}")
             await pubsub.close()
         if redis_client:
             await redis_client.aclose()
+        _WS_CONNS[owner] -= 1
+        if _WS_CONNS[owner] <= 0:
+            _WS_CONNS.pop(owner, None)
