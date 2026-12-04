@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import threading
 import uuid
@@ -48,12 +49,22 @@ def _disposition(name: str) -> str:
     return f'attachment; filename="{safe_display_name(name)}"'
 
 
+_NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+_RISKY = ("=", "+", "-", "@", "\t", "\r")
+_INTERNAL_KEYS = {"owner", "file_path", "original_path"}
+
+
+def public_dataset(ds: dict) -> dict:
+    """Strip server-internal keys from dataset payloads returned to clients."""
+    return {k: v for k, v in ds.items() if k not in _INTERNAL_KEYS}
+
+
 def neutralize_formulas(df: pd.DataFrame) -> pd.DataFrame:
-    """Prefix formula-like string cells with an apostrophe to prevent spreadsheet formula injection."""
+    """Prefix formula-like string cells with an apostrophe, leaving plain numbers intact."""
     out = df.copy()
     for c in out.select_dtypes(include=["object", "string"]).columns:
         out[c] = out[c].map(
-            lambda v: "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+            lambda v: "'" + v if isinstance(v, str) and v[:1] in _RISKY and not _NUM.match(v) else v
         )
     return out
 
@@ -159,7 +170,7 @@ def list_datasets(owner: str = Depends(current_owner)):
     """
     Returns list of uploaded datasets owned by the current session.
     """
-    return DatasetStore.list_for_owner(owner)
+    return [public_dataset(d) for d in DatasetStore.list_for_owner(owner)]
 
 @router.get("/datasets/{dataset_id}")
 def get_dataset_details(dataset_id: str, owner: str = Depends(current_owner)):
@@ -169,7 +180,7 @@ def get_dataset_details(dataset_id: str, owner: str = Depends(current_owner)):
     dataset = DatasetStore.get_dataset(dataset_id, owner)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    return dataset
+    return public_dataset(dataset)
 
 @router.get("/datasets/{dataset_id}/preview", dependencies=[Depends(per_owner("preview", 300, 3600))])
 def get_dataset_preview(dataset_id: str, owner: str = Depends(current_owner)):
@@ -208,7 +219,7 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         
     operations = [o.model_dump() for o in body.operations]
     if not operations:
-        return dataset
+        return public_dataset(dataset)
         
     try:
         # Load df
@@ -267,7 +278,7 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         })
         
         updated_dataset = DatasetStore.get_dataset(dataset_id, owner)
-        return updated_dataset
+        return public_dataset(updated_dataset)
         
     except HTTPException:
         raise
@@ -291,7 +302,7 @@ def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     with _JOBS:
         process_dataset(ds["file_path"], owner, dataset_id, use_ai=bool(ds.get("use_ai", True)))
     updated = DatasetStore.get_dataset(dataset_id, owner)
-    return updated
+    return public_dataset(updated)
 
 
 @router.get("/datasets/{dataset_id}/download", dependencies=[Depends(per_owner("download", 60, 3600))])
@@ -314,6 +325,9 @@ def download_dataset(
     
     if not file_path or not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Physical file not found")
+
+    if version == "original":
+        return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
 
     if safe_export:
         import io

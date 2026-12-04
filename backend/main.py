@@ -6,6 +6,11 @@ from contextlib import asynccontextmanager
 import os
 import uuid
 
+if not os.getenv("REDIS_URL"):
+    raise RuntimeError(
+        "REDIS_URL environment variable is required. Configure Redis before starting SAAR AI."
+    )
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse

@@ -17,6 +17,9 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture(autouse=True)
 def no_redis(monkeypatch):
+    import app.core.rate_limit as rl
+    if not hasattr(rl, "_hit_real"):
+        rl._hit_real = rl._hit
     monkeypatch.setattr("app.workers.pipeline.broadcast_update", lambda *a, **k: None)
     counters: dict[str, int] = {}
 

@@ -69,9 +69,11 @@ def test_delete_removes_data(client, two_users, tiny_csv):  # H4
 
 
 def test_cleaning_keeps_original(client, two_users, tiny_csv):  # H6
+    from app.core.dataset_store import DatasetStore
+
     a, _ = two_users
     ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
-    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    meta = DatasetStore.get_dataset(ds)
     before = open(meta["original_path"], "rb").read()
     client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a)
     assert open(meta["original_path"], "rb").read() == before
@@ -243,3 +245,49 @@ def test_heavy_routes_are_rate_limited(client, two_users):  # R5
     for _ in range(10):
         assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 200
     assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 429
+
+
+def test_original_download_is_byte_identical(client, two_users):  # R7
+    a, _ = two_users
+    raw = (
+        b"zip,id,name\n00123,0007,Ann\n04567,0042,Bob\n"
+        + "\n".join(f"{10000+i:05d},{i:04d},N{i}" for i in range(60)).encode()
+        + b"\n"
+    )
+    ds = _upload(client, a, raw)
+    assert client.get(f"/api/datasets/{ds}/download?version=original", headers=a).content == raw
+
+
+def test_neutralizer_keeps_numbers_blocks_formulas():  # R7
+    import pandas as pd
+    from app.api.endpoints import neutralize_formulas
+    df = pd.DataFrame({"a": ["=1+1", "-5", "+3.2", "-x", "@SUM(A1)", "ok"]})
+    assert neutralize_formulas(df)["a"].tolist() == ["'=1+1", "-5", "+3.2", "'-x", "'@SUM(A1)", "ok"]
+
+
+def test_no_internals_in_responses(client, two_users):  # R8
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    for body in (
+        client.get(f"/api/datasets/{ds}", headers=a).json(),
+        client.get("/api/datasets", headers=a).json()[0],
+        client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a).json(),
+        client.post(f"/api/datasets/{ds}/reset", headers=a).json(),
+    ):
+        assert not ({"owner", "file_path", "original_path"} & set(body))
+
+
+def test_rate_limiter_returns_503_when_redis_down(monkeypatch):  # R9
+    import asyncio
+    from fastapi import HTTPException
+    from redis.exceptions import ConnectionError as RedisConnError
+    import app.core.rate_limit as rl
+
+    async def boom(*a, **k):
+        raise RedisConnError("down")
+
+    monkeypatch.setattr(rl._r, "set", boom)
+    real_hit = rl._hit_real
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(real_hit("k", 1, 60))
+    assert e.value.status_code == 503

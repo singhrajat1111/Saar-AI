@@ -284,6 +284,7 @@ Every dataset starts at **100** and receives deterministic deductions based on E
 - **File Limits:** `.csv` and `.xlsx` files up to `25 MB` (`MAX_UPLOAD_MB`), `500,000` rows, and `500` columns.
 - **Third-Party AI:** When AI narration is enabled (`use_ai=true`), only aggregate schema and statistical summaries are sent to Google Gemini or OpenAI (sample/top values are omitted by default unless `SEND_SAMPLE_VALUES=true`). Uncheck **Use AI narration** on upload to run purely on the local Python rule engine.
 - **ML Scope:** SAAR suggests candidate tasks and target columns heuristically; it does not train or evaluate models.
+- **Leading Zeros in Cleaned Exports:** Because the working copy is re-serialized by pandas during cleaning, identifier-like columns with leading zeros (e.g. ZIP codes) can lose leading zeros in cleaned exports; download `?version=original` to retrieve the exact uploaded bytes.
 
 ---
 
