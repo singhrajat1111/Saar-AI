@@ -44,7 +44,7 @@ class DatasetStore:
     """
 
     @classmethod
-    def register_dataset(cls, filename: str, file_path: str, owner: str) -> str:
+    def register_dataset(cls, filename: str, file_path: str, owner: str, use_ai: bool = True) -> str:
         """
         Generates a unique dataset_id, stores an immutable original copy and a
         working copy, and inserts the metadata row into SQLite.
@@ -60,6 +60,7 @@ class DatasetStore:
         data = {
             "id": dataset_id,
             "owner": owner,
+            "use_ai": use_ai,
             "filename": filename,
             "file_path": work,
             "original_path": orig,

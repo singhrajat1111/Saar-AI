@@ -110,7 +110,7 @@ async def upload_dataset(
         await save_upload_capped(file, tmp)
         if ext == ".xlsx":
             check_xlsx_zip(tmp)
-        dataset_id = DatasetStore.register_dataset(display, tmp, owner)
+        dataset_id = DatasetStore.register_dataset(display, tmp, owner, use_ai=use_ai)
     finally:
         if os.path.exists(tmp):
             try:
@@ -208,8 +208,9 @@ def clean_dataset(dataset_id: str, body: CleanRequest, owner: str = Depends(curr
         viz_res = VisualizationAgent(cleaned_df, schema_res.get("schema", []), eda_res).execute()
         viz_charts = viz_res.get("recommended_charts", []) if viz_res["status"] == "success" else []
         
-        # Re-run LLM insights (which supports fallback)
-        llm_res = LLMAgent(schema_res, eda_res, ml_res).execute()
+        # Re-run LLM insights (honouring dataset's use_ai preference)
+        use_ai = bool(dataset.get("use_ai", True))
+        llm_res = LLMAgent(schema_res, eda_res, ml_res, use_ai=use_ai).execute()
         
         # Save dataframe
         DatasetStore.save_dataframe(dataset_id, cleaned_df, owner)
@@ -258,7 +259,7 @@ def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     ds = DatasetStore.reset_to_original(dataset_id, owner)
     if not ds:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    process_dataset(ds["file_path"], owner, dataset_id)
+    process_dataset(ds["file_path"], owner, dataset_id, use_ai=bool(ds.get("use_ai", True)))
     updated = DatasetStore.get_dataset(dataset_id, owner)
     return updated
 
@@ -387,12 +388,16 @@ def explain_insight(payload: dict, owner: str = Depends(current_owner)):
     if not explanation_type or data is None:
         raise HTTPException(status_code=400, detail="Missing required fields: 'type' and 'payload' must be provided.")
 
-    if dataset_id is not None and not DatasetStore.get_dataset(dataset_id, owner):
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    ds = None
+    if dataset_id is not None:
+        ds = DatasetStore.get_dataset(dataset_id, owner)
+        if not ds:
+            raise HTTPException(status_code=404, detail="Dataset not found")
 
     try:
         from app.services.ai.explanation_service import ExplanationService
-        result = ExplanationService.explain(explanation_type, level, data, dataset_id)
+        use_ai = bool(ds.get("use_ai", True)) if ds else True
+        result = ExplanationService.explain(explanation_type, level, data, dataset_id, use_ai=use_ai)
         return result
     except Exception as e:
         logger.error("ai_explain_endpoint_failed", error=str(e))

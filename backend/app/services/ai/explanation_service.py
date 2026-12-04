@@ -56,14 +56,20 @@ class ExplanationService:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def explain(explanation_type: str, level: str, payload: Dict[str, Any], dataset_id: str | None = None) -> Dict[str, Any]:
+    def explain(
+        explanation_type: str,
+        level: str,
+        payload: Dict[str, Any],
+        dataset_id: str | None = None,
+        use_ai: bool = True,
+    ) -> Dict[str, Any]:
         explanation_type = explanation_type.lower().strip()
         level = level.lower().strip()
 
         # ── 1. Cache check ────────────────────────────────────────────────────
-        # Include dataset_id in cache key if provided
+        # Include dataset_id and use_ai in cache key
         serialized = json.dumps(payload, sort_keys=True)
-        raw = f"{explanation_type.lower().strip()}:{level.lower().strip()}:{serialized}:{dataset_id or ''}"
+        raw = f"{explanation_type}:{level}:{serialized}:{dataset_id or ''}:{use_ai}"
         cache_key = hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
         cached = ai_cache.get(cache_key)
@@ -108,17 +114,18 @@ class ExplanationService:
 
         result: Dict[str, Any] | None = None
 
-        # Try Gemini
-        if gemini_key and result is None:
-            result = ExplanationService._try_provider(
-                GeminiProvider(gemini_key), prompt, "gemini"
-            )
+        if use_ai:
+            # Try Gemini
+            if gemini_key and result is None:
+                result = ExplanationService._try_provider(
+                    GeminiProvider(gemini_key), prompt, "gemini"
+                )
 
-        # Try OpenAI if Gemini failed or unavailable
-        if openai_key and result is None:
-            result = ExplanationService._try_provider(
-                OpenAIProvider(openai_key), prompt, "openai"
-            )
+            # Try OpenAI if Gemini failed or unavailable
+            if openai_key and result is None:
+                result = ExplanationService._try_provider(
+                    OpenAIProvider(openai_key), prompt, "openai"
+                )
 
         # Rule Engine as final fallback
         if result is None:

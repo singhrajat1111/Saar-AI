@@ -175,3 +175,30 @@ def test_upload_use_ai_opt_out(client, two_users, tiny_csv, monkeypatch):  # M3
     )
     assert r.status_code == 202
     assert called == []
+
+
+def _upload(client, headers, data: bytes, name="a.csv", **form):
+    r = client.post("/api/upload", files={"file": (name, data)}, data=form, headers=headers)
+    assert r.status_code == 202, r.text
+    return r.json()["dataset_id"]
+
+
+CSV60 = ("a,b,c,d\n" + "\n".join(f"{i},{i*2},{i%3},{i%5}" for i in range(60)) + "\n").encode()
+
+
+def test_opt_out_respected_on_clean_reset_explain(client, two_users, monkeypatch):  # R1
+    import requests
+    calls = []
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(
+        requests,
+        "post",
+        lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(AssertionError("LLM called")),
+    )
+    a, _ = two_users
+    ds = _upload(client, a, CSV60, use_ai="false")
+    assert client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a).status_code == 200
+    assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 200
+    r = client.post("/api/ai/explain", json={"type": "insight", "payload": {"x": 1}, "dataset_id": ds}, headers=a)
+    assert r.status_code == 200
+    assert calls == []

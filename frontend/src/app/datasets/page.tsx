@@ -187,7 +187,11 @@ export default function DatasetsPage() {
           <p className="text-sm text-muted-foreground mt-1">
             File: <code className="text-primary font-mono">{datasetResults.filename}</code> | 
             Records: <span className="font-semibold text-foreground">{(datasetResults.rows_count || 0).toLocaleString()}</span> | 
-            Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span>
+            Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span> |{" "}
+            AI Narration:{" "}
+            <span className={datasetResults.use_ai === false ? "text-amber-400 font-medium" : "text-emerald-400 font-medium"}>
+              {datasetResults.use_ai === false ? "Off (local rules)" : "Enabled"}
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2">
