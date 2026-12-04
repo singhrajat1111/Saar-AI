@@ -172,7 +172,7 @@ export function AIExplainModal({
     };
   }, [isOpen, type, level, payload, datasetId]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !datasetId) return null;
 
   const providerBadge =
     explanation?.provider === "gemini"

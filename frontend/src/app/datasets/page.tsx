@@ -152,6 +152,18 @@ export default function DatasetsPage() {
     }
   };
 
+  const handleEndSession = async () => {
+    setDeleting(true);
+    try {
+      await authedFetch("/api/datasets", { method: "DELETE" });
+    } finally {
+      localStorage.removeItem("saar_session_token");
+      reset();
+      setDeleting(false);
+      window.location.reload();
+    }
+  };
+
   const handleResetToOriginal = async () => {
     if (!datasetId) return;
     setResetting(true);
@@ -212,6 +224,14 @@ export default function DatasetsPage() {
             className="px-3 py-2 text-sm font-medium rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" /> {deleting ? "Deleting..." : "Delete my data"}
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleEndSession}
+            className="px-3 py-2 text-sm font-medium rounded-lg border border-border text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            End session &amp; delete my data
           </button>
           <button
             type="button"

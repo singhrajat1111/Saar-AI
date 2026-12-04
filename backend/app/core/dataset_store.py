@@ -218,6 +218,18 @@ class DatasetStore:
         return True
 
     @classmethod
+    def delete_all_for_owner(cls, owner: str) -> int:
+        """
+        Deletes all datasets and physical files belonging to owner.
+        """
+        c = _conn()
+        try:
+            rows = c.execute("SELECT id FROM datasets WHERE owner=?", (owner,)).fetchall()
+        finally:
+            c.close()
+        return sum(1 for r in rows if cls.delete(r["id"], owner))
+
+    @classmethod
     def purge_older_than(cls, hours: int) -> int:
         """
         Deletes all datasets older than `hours` hours.

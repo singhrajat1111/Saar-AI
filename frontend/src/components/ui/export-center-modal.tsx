@@ -68,7 +68,8 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
     try {
       if (format === "clean") {
         // Direct file download for clean dataset
-        await downloadWithAuth(`/api/datasets/${datasetId}/download`, `${baseName}_cleaned.csv`);
+        const ext = filename.split(".").pop()?.toLowerCase() === "xlsx" ? "xlsx" : "csv";
+        await downloadWithAuth(`/api/datasets/${datasetId}/download`, `${baseName}_cleaned.${ext}`);
         setLoading(false);
         onClose();
         return;

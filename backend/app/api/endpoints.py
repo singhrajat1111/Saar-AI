@@ -173,6 +173,12 @@ def list_datasets(owner: str = Depends(current_owner)):
     """
     return [public_dataset(d) for d in DatasetStore.list_for_owner(owner)]
 
+
+@router.delete("/datasets", status_code=204, dependencies=[Depends(per_owner("delete", 60, 3600))])
+def delete_all_datasets(owner: str = Depends(current_owner)):
+    """Deletes all datasets owned by the current session."""
+    DatasetStore.delete_all_for_owner(owner)
+
 @router.get("/datasets/{dataset_id}")
 def get_dataset_details(dataset_id: str, owner: str = Depends(current_owner)):
     """
