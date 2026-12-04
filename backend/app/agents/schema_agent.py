@@ -107,4 +107,4 @@ class SchemaAgent:
             }
         except Exception as e:
             logger.error("schema_agent_error", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "Schema detection step failed"}

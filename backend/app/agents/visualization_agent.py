@@ -253,4 +253,4 @@ class VisualizationAgent:
             
         except Exception as e:
             logger.error("visualization_agent_failed", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "Visualization step failed"}

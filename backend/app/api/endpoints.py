@@ -64,7 +64,21 @@ TMP_DIR = "/tmp/saar_ai_uploads"
 
 def _run_job(path: str, owner: str, dataset_id: str, use_ai: bool = True) -> None:
     with _JOBS:
-        process_dataset(path, owner, dataset_id, use_ai=use_ai)
+        try:
+            process_dataset(path, owner, dataset_id, use_ai=use_ai)
+        except Exception as e:
+            logger.error("job_crashed", dataset_id=dataset_id, error=repr(e))
+            try:
+                DatasetStore.update_dataset(
+                    dataset_id,
+                    {
+                        "status": "failed",
+                        "failed_step": "pipeline",
+                        "validation_message": "An unexpected server error occurred.",
+                    },
+                )
+            except KeyError:
+                pass
 
 
 class CleanOp(BaseModel):

@@ -24,6 +24,27 @@ if not REDIS_URL:
     )
 
 _r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+GENERIC_STEP_ERROR = "This analysis step failed. Please try a different file or retry."
+
+
+def _fail(dataset_id: Optional[str], owner: str, step: str, code: str = "PIPELINE_STEP_FAILED") -> Dict[str, Any]:
+    broadcast_update(owner, step, "failed", GENERIC_STEP_ERROR)
+    if dataset_id:
+        try:
+            DatasetStore.update_dataset(
+                dataset_id,
+                {
+                    "status": "failed",
+                    "validation_failed": True,
+                    "failed_step": step,
+                    "validation_code": code,
+                    "validation_message": GENERIC_STEP_ERROR,
+                    "failed_at": pd.Timestamp.now().isoformat(),
+                },
+            )
+        except KeyError:
+            pass
+    return {"status": "failed", "step": step}
 
 
 def broadcast_update(
@@ -142,16 +163,14 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         broadcast_update(owner, "Schema Detection", "processing")
         schema = SchemaAgent(df).execute()
         if schema["status"] == "failed":
-            broadcast_update(owner, "Schema Detection", "failed", schema.get("reason", ""))
-            return schema
+            return _fail(dataset_id, owner, "Schema Detection")
         broadcast_update(owner, "Schema Detection", "completed")
         
         # 3. EDA & Statistics
         broadcast_update(owner, "EDA & Statistics", "processing")
         eda = EDAAgent(df).execute()
         if eda["status"] == "failed":
-            broadcast_update(owner, "EDA & Statistics", "failed", eda.get("reason", ""))
-            return eda
+            return _fail(dataset_id, owner, "EDA & Statistics")
         broadcast_update(owner, "EDA & Statistics", "completed")
         
         # 3.5. Data Cleaning Detection
@@ -163,8 +182,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         broadcast_update(owner, "ML Recommendation", "processing")
         ml = MLAgent(schema, eda).execute()
         if ml["status"] == "failed":
-            broadcast_update(owner, "ML Recommendation", "failed", ml.get("reason", ""))
-            return ml
+            return _fail(dataset_id, owner, "ML Recommendation")
         broadcast_update(owner, "ML Recommendation", "completed")
         
         # 4.5. Visualization Recommendations
@@ -176,8 +194,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         broadcast_update(owner, "AI Insight Generation", "processing")
         llm = LLMAgent(schema, eda, ml, use_ai=use_ai).execute()
         if llm["status"] == "failed":
-            broadcast_update(owner, "AI Insight Generation", "failed", llm.get("reason", ""))
-            return llm
+            return _fail(dataset_id, owner, "AI Insight Generation")
         
         # Inject Warnings into AI insights report object
         if isinstance(llm, dict):
@@ -256,7 +273,6 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
                 "failed_step": "pipeline",
                 "failed_at": pd.Timestamp.now().isoformat(),
                 "validator_version": "1.0",
-                "error_message": str(e)
             })
             
         return {

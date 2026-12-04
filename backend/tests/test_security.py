@@ -202,3 +202,26 @@ def test_opt_out_respected_on_clean_reset_explain(client, two_users, monkeypatch
     r = client.post("/api/ai/explain", json={"type": "insight", "payload": {"x": 1}, "dataset_id": ds}, headers=a)
     assert r.status_code == 200
     assert calls == []
+
+
+def test_stage_failure_marks_dataset_failed(client, two_users, monkeypatch):  # R2
+    monkeypatch.setattr(
+        "app.workers.pipeline.EDAAgent.execute",
+        lambda self: {"status": "failed", "reason": "boom /secret/path"},
+    )
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    assert meta["status"] == "failed"
+    assert "boom" not in str(meta) and "/secret" not in str(meta)
+
+
+def test_unexpected_exception_not_leaked(client, two_users, monkeypatch):  # R3
+    def explode(self):
+        raise RuntimeError("password=hunter2 at /opt/render/x")
+
+    monkeypatch.setattr("app.workers.pipeline.SchemaAgent.execute", explode)
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    assert meta["status"] == "failed" and "hunter2" not in str(meta) and "/opt/render" not in str(meta)

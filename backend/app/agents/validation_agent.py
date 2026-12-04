@@ -61,7 +61,7 @@ class ValidationAgent:
         if not os.path.exists(self.file_path):
             error_obj = ValidationErrorModel(
                 code=ValidationCode.CORRUPTED_FILE,
-                message=f"File path does not exist: {self.file_path}",
+                message="The uploaded file could not be found.",
                 recoverable=False,
                 recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
             ).model_dump()
@@ -118,7 +118,7 @@ class ValidationAgent:
             logger.error("validation_agent_error", error=str(e))
             error_obj = ValidationErrorModel(
                 code=ValidationCode.CORRUPTED_FILE,
-                message=f"Corrupted or invalid file structure: {str(e)}",
+                message="The file could not be parsed. Check that it is a valid CSV/XLSX and try again.",
                 recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
             ).model_dump()
             return {"status": "failed", "error_object": error_obj}

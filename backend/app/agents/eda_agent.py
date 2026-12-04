@@ -366,4 +366,4 @@ class EDAAgent:
             
         except Exception as e:
             logger.error("eda_agent_error", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "EDA step failed"}
