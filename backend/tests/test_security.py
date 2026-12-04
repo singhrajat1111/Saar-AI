@@ -291,3 +291,48 @@ def test_rate_limiter_returns_503_when_redis_down(monkeypatch):  # R9
     with pytest.raises(HTTPException) as e:
         asyncio.run(real_hit("k", 1, 60))
     assert e.value.status_code == 503
+
+
+@pytest.mark.redis
+def test_ws_receives_only_own_events(client, two_users):  # C1/M8/R10
+    import json
+    import os
+    import time
+    import redis
+    from app.core.auth import owner_from_token
+
+    a, b = two_users
+    origin = {"origin": "http://localhost:3000"}
+    ta, tb = a["X-Session-Token"], b["X-Session-Token"]
+    with client.websocket_connect("/api/ws", headers=origin) as wa, client.websocket_connect(
+        "/api/ws", headers=origin
+    ) as wb:
+        wa.send_json({"token": ta})
+        wb.send_json({"token": tb})
+        time.sleep(0.5)
+        redis.Redis.from_url(os.environ["REDIS_URL"]).publish(
+            f"saar_channel_{owner_from_token(ta)}",
+            json.dumps({"type": "timeline_update", "step": "x", "status": "completed"}),
+        )
+        assert json.loads(wa.receive_text())["step"] == "x"
+        wb.send_text("ping")
+        assert wb.receive_text() == "pong"
+
+
+@pytest.mark.redis
+def test_ws_cap_per_owner(client, two_users):  # R10
+    a, _ = two_users
+    t, origin = a["X-Session-Token"], {"origin": "http://localhost:3000"}
+    socks = []
+    try:
+        for _ in range(3):
+            s = client.websocket_connect("/api/ws", headers=origin).__enter__()
+            s.send_json({"token": t})
+            socks.append(s)
+        with pytest.raises(Exception):
+            s4 = client.websocket_connect("/api/ws", headers=origin).__enter__()
+            s4.send_json({"token": t})
+            s4.receive_text()
+    finally:
+        for s in socks:
+            s.__exit__(None, None, None)
