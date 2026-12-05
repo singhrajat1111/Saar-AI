@@ -177,3 +177,55 @@ def test_unique_integer_column_is_identifier(client, two_users):
     schema_map = {c["column_name"]: c for c in m["schema"]}
     assert schema_map["row_num"]["semantic_type"] == "identifier"
     assert "row_num" not in m["eda"].get("numeric_stats", {})
+
+
+# ---- P8
+def test_rank_targets_unit_cases():
+    from app.agents.ml_targets import rank_targets
+
+    # 1. Titanic-style
+    titanic_schema = [
+        {"column_name": "PassengerId", "semantic_type": "identifier", "unique_values": 891, "null_percentage": 0.0},
+        {"column_name": "Survived", "semantic_type": "boolean", "unique_values": 2, "null_percentage": 0.0},
+        {"column_name": "Sex", "semantic_type": "categorical", "unique_values": 2, "null_percentage": 0.0},
+        {"column_name": "Age", "semantic_type": "numeric", "unique_values": 88, "null_percentage": 19.9},
+        {"column_name": "Fare", "semantic_type": "numeric", "unique_values": 248, "null_percentage": 0.0},
+    ]
+    top_titanic = rank_targets(titanic_schema, n_rows=891)
+    assert top_titanic[0]["column"] == "Survived"
+    assert top_titanic[0]["task"] == "Classification"
+
+    # 2. Sales-style
+    sales_schema = [
+        {"column_name": "order_id", "semantic_type": "identifier", "unique_values": 200, "null_percentage": 0.0},
+        {"column_name": "revenue", "semantic_type": "numeric", "unique_values": 190, "null_percentage": 0.0},
+        {"column_name": "region", "semantic_type": "categorical", "unique_values": 4, "null_percentage": 0.0},
+    ]
+    top_sales = rank_targets(sales_schema, n_rows=200)
+    assert top_sales[0]["column"] == "revenue"
+    assert top_sales[0]["task"] == "Regression"
+
+    # 3. Binary 'y'
+    y_schema = [
+        {"column_name": "x1", "semantic_type": "numeric", "unique_values": 50, "null_percentage": 0.0},
+        {"column_name": "y", "semantic_type": "boolean", "unique_values": 2, "null_percentage": 0.0},
+    ]
+    top_y = rank_targets(y_schema, n_rows=100)
+    assert top_y[0]["column"] == "y"
+    assert top_y[0]["task"] == "Classification"
+
+    # 4. No-target schema
+    no_target_schema = [
+        {"column_name": "id", "semantic_type": "identifier", "unique_values": 50, "null_percentage": 0.0},
+        {"column_name": "notes", "semantic_type": "text", "unique_values": 50, "null_percentage": 0.0},
+    ]
+    assert rank_targets(no_target_schema, n_rows=50) == []
+
+
+def test_deadline_raises_job_timeout():
+    import pytest
+    from app.core.deadline import Deadline, JobTimeout
+
+    Deadline(10.0).check()
+    with pytest.raises(JobTimeout):
+        Deadline(-0.01).check()
