@@ -161,7 +161,12 @@ export default function DashboardPage() {
                       <span className="text-[10px] font-bold text-primary uppercase tracking-wider mb-1 block">
                         {rec.task}
                       </span>
-                      <p className="text-sm font-semibold text-foreground mb-2">Target: <code>{rec.column}</code></p>
+                      <p className="text-sm font-semibold text-foreground mb-1">Target: <code>{rec.column}</code></p>
+                      {Array.isArray(rec.reasons) && rec.reasons.length > 0 && (
+                        <p className="text-xs text-muted-foreground mb-2">
+                          Why: {rec.reasons.join("; ")}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {rec.suggested_models.map((model: string, j: number) => (
                           <span key={j} className="px-2 py-0.5 text-[10px] rounded-md bg-background border border-border text-muted-foreground">

@@ -59,3 +59,20 @@ def test_ambiguous_dates_emit_warning(client, two_users):
 def test_non_dates_not_detected_as_dates():
     assert infer_datetime_format(pd.Series(["1", "2", "3", "4"]))[0] is None
     assert infer_datetime_format(pd.Series(["abc", "def", "ghi"]))[0] is None
+
+
+# ---- P3
+def test_titanic_target_is_survived_and_ids_excluded(client, two_users, titanic_csv):
+    a, _ = two_users
+    m = _meta(client, a, _upload(client, a, titanic_csv))
+    ml = m["ml_recommendations"]
+    assert ml["potential_targets"][0]["column"] == "Survived"
+    assert "Sex" not in [t["column"] for t in ml["potential_targets"]]
+    assert "PassengerId" not in ml["potential_features"] and "Survived" not in ml["potential_features"]
+    assert ml["potential_targets"][0]["reasons"]
+
+
+def test_regression_target_prefers_revenue(client, two_users, ddmm_sales_csv):
+    a, _ = two_users
+    m = _meta(client, a, _upload(client, a, ddmm_sales_csv))
+    assert m["ml_recommendations"]["potential_targets"][0]["column"] == "revenue"

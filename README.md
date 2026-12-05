@@ -77,11 +77,11 @@ Generates:
 
 ### 🤖 Machine Learning Recommendations
 
-Heuristic-based suggestions (never trains models):
+Suggests candidate targets using column names and structure; it does not train models:
 
 - Suggested ML task (classification / regression / clustering)
 - Suggested candidate algorithms
-- Heuristic target column suggestions (based on column name patterns and cardinality)
+- Ranked target column candidates with human-readable reasons (excluding IDs)
 - Modeling readiness & reliability caveats
 
 ---
