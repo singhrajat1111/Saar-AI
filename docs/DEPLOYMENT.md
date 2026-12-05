@@ -3,7 +3,7 @@
 This repo is set up for:
 
 - Backend API on Render
-- Redis on Render
+- Upstash Redis (via `REDIS_URL`)
 - Frontend on Vercel
 
 The backend runs as a single service (no separate worker) and uses Redis for WebSocket pub/sub.
@@ -19,9 +19,8 @@ https://saar-ai.vercel.app
 ```
 
 4. Optional: set `GEMINI_API_KEY` or `OPENAI_API_KEY`. If omitted, SAAR uses the local rule-based explanation fallback.
-5. Render provisions:
-   - `saar-ai-redis`
-   - `saar-ai-backend`
+5. Render provisions `saar-ai-backend`. Set `REDIS_URL` in Render's environment variables to your Upstash Redis `rediss://...` connection string.
+   - `FORWARDED_ALLOW_IPS=*` is set so uvicorn's `--proxy-headers` trusts Render's reverse proxy and `POST /api/session` rate-limits by real client IP rather than the proxy IP.
    - Note: on Render's free plan, the filesystem (`/tmp/saar_ai_storage`) is ephemeral — uploaded datasets are cleared on redeploy or restart (and automatically purged after `RETENTION_HOURS`, default 24h). Persistent disks require a paid Render plan.
 
 Backend health check:

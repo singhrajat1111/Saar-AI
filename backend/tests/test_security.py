@@ -15,12 +15,13 @@ def test_tenant_isolation(client, two_users, tiny_csv):  # C1
         assert client.get(f"/api/datasets/{ds}/{path}", headers=b).status_code == 404
 
 
-def test_explain_rate_limit_and_size(client, two_users):  # C2
+def test_explain_rate_limit_and_size(client, two_users, tiny_csv):  # C2
     a, _ = two_users
-    big = {"type": "insight", "payload": {"x": "a" * 60_000}}
+    ds = _upload(client, a, tiny_csv)
+    big = {"type": "insight", "payload": {"x": "a" * 60_000}, "dataset_id": ds}
     assert client.post("/api/ai/explain", json=big, headers=a).status_code == 413
 
-    small = {"type": "insight", "payload": {"summary": "ok"}}
+    small = {"type": "insight", "payload": {"summary": "ok"}, "dataset_id": ds}
     for _ in range(29):
         resp = client.post("/api/ai/explain", json=small, headers=a)
         assert resp.status_code != 429
@@ -68,9 +69,11 @@ def test_delete_removes_data(client, two_users, tiny_csv):  # H4
 
 
 def test_cleaning_keeps_original(client, two_users, tiny_csv):  # H6
+    from app.core.dataset_store import DatasetStore
+
     a, _ = two_users
     ds = client.post("/api/upload", files={"file": ("a.csv", tiny_csv)}, headers=a).json()["dataset_id"]
-    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    meta = DatasetStore.get_dataset(ds)
     before = open(meta["original_path"], "rb").read()
     client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a)
     assert open(meta["original_path"], "rb").read() == before
@@ -175,3 +178,161 @@ def test_upload_use_ai_opt_out(client, two_users, tiny_csv, monkeypatch):  # M3
     )
     assert r.status_code == 202
     assert called == []
+
+
+def _upload(client, headers, data: bytes, name="a.csv", **form):
+    r = client.post("/api/upload", files={"file": (name, data)}, data=form, headers=headers)
+    assert r.status_code == 202, r.text
+    return r.json()["dataset_id"]
+
+
+CSV60 = ("a,b,c,d\n" + "\n".join(f"{i},{i*2},{i%3},{i%5}" for i in range(60)) + "\n").encode()
+
+
+def test_opt_out_respected_on_clean_reset_explain(client, two_users, monkeypatch):  # R1
+    import requests
+    calls = []
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(
+        requests,
+        "post",
+        lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(AssertionError("LLM called")),
+    )
+    a, _ = two_users
+    ds = _upload(client, a, CSV60, use_ai="false")
+    assert client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a).status_code == 200
+    assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 200
+    r = client.post("/api/ai/explain", json={"type": "insight", "payload": {"x": 1}, "dataset_id": ds}, headers=a)
+    assert r.status_code == 200
+    assert calls == []
+
+
+def test_stage_failure_marks_dataset_failed(client, two_users, monkeypatch):  # R2
+    monkeypatch.setattr(
+        "app.workers.pipeline.EDAAgent.execute",
+        lambda self: {"status": "failed", "reason": "boom /secret/path"},
+    )
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    assert meta["status"] == "failed"
+    assert "boom" not in str(meta) and "/secret" not in str(meta)
+
+
+def test_unexpected_exception_not_leaked(client, two_users, monkeypatch):  # R3
+    def explode(self):
+        raise RuntimeError("password=hunter2 at /opt/render/x")
+
+    monkeypatch.setattr("app.workers.pipeline.SchemaAgent.execute", explode)
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    meta = client.get(f"/api/datasets/{ds}", headers=a).json()
+    assert meta["status"] == "failed" and "hunter2" not in str(meta) and "/opt/render" not in str(meta)
+
+
+def test_explain_requires_own_dataset_and_enums(client, two_users):  # R4
+    a, b = two_users
+    ds = _upload(client, a, CSV60)
+    ok = {"type": "insight", "payload": {"x": 1}}
+    assert client.post("/api/ai/explain", json=ok, headers=a).status_code == 422
+    assert client.post("/api/ai/explain", json={**ok, "dataset_id": ds}, headers=b).status_code == 404
+    assert client.post("/api/ai/explain", json={**ok, "type": "write me a poem", "dataset_id": ds}, headers=a).status_code == 422
+
+
+def test_heavy_routes_are_rate_limited(client, two_users):  # R5
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    for _ in range(10):
+        assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 200
+    assert client.post(f"/api/datasets/{ds}/reset", headers=a).status_code == 429
+
+
+def test_original_download_is_byte_identical(client, two_users):  # R7
+    a, _ = two_users
+    raw = (
+        b"zip,id,name\n00123,0007,Ann\n04567,0042,Bob\n"
+        + "\n".join(f"{10000+i:05d},{i:04d},N{i}" for i in range(60)).encode()
+        + b"\n"
+    )
+    ds = _upload(client, a, raw)
+    assert client.get(f"/api/datasets/{ds}/download?version=original", headers=a).content == raw
+
+
+def test_neutralizer_keeps_numbers_blocks_formulas():  # R7
+    import pandas as pd
+    from app.api.endpoints import neutralize_formulas
+    df = pd.DataFrame({"a": ["=1+1", "-5", "+3.2", "-x", "@SUM(A1)", "ok"]})
+    assert neutralize_formulas(df)["a"].tolist() == ["'=1+1", "-5", "+3.2", "'-x", "'@SUM(A1)", "ok"]
+
+
+def test_no_internals_in_responses(client, two_users):  # R8
+    a, _ = two_users
+    ds = _upload(client, a, CSV60)
+    for body in (
+        client.get(f"/api/datasets/{ds}", headers=a).json(),
+        client.get("/api/datasets", headers=a).json()[0],
+        client.post(f"/api/datasets/{ds}/clean", json={"operations": [{"type": "drop_duplicates"}]}, headers=a).json(),
+        client.post(f"/api/datasets/{ds}/reset", headers=a).json(),
+    ):
+        assert not ({"owner", "file_path", "original_path"} & set(body))
+
+
+def test_rate_limiter_returns_503_when_redis_down(monkeypatch):  # R9
+    import asyncio
+    from fastapi import HTTPException
+    from redis.exceptions import ConnectionError as RedisConnError
+    import app.core.rate_limit as rl
+
+    async def boom(*a, **k):
+        raise RedisConnError("down")
+
+    monkeypatch.setattr(rl._r, "set", boom)
+    real_hit = rl._hit_real
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(real_hit("k", 1, 60))
+    assert e.value.status_code == 503
+
+
+@pytest.mark.redis
+def test_ws_receives_only_own_events(client, two_users):  # C1/M8/R10
+    import json
+    import os
+    import time
+    import redis
+    from app.core.auth import owner_from_token
+
+    a, b = two_users
+    origin = {"origin": "http://localhost:3000"}
+    ta, tb = a["X-Session-Token"], b["X-Session-Token"]
+    with client.websocket_connect("/api/ws", headers=origin) as wa, client.websocket_connect(
+        "/api/ws", headers=origin
+    ) as wb:
+        wa.send_json({"token": ta})
+        wb.send_json({"token": tb})
+        time.sleep(0.5)
+        redis.Redis.from_url(os.environ["REDIS_URL"]).publish(
+            f"saar_channel_{owner_from_token(ta)}",
+            json.dumps({"type": "timeline_update", "step": "x", "status": "completed"}),
+        )
+        assert json.loads(wa.receive_text())["step"] == "x"
+        wb.send_text("ping")
+        assert wb.receive_text() == "pong"
+
+
+@pytest.mark.redis
+def test_ws_cap_per_owner(client, two_users):  # R10
+    a, _ = two_users
+    t, origin = a["X-Session-Token"], {"origin": "http://localhost:3000"}
+    socks = []
+    try:
+        for _ in range(3):
+            s = client.websocket_connect("/api/ws", headers=origin).__enter__()
+            s.send_json({"token": t})
+            socks.append(s)
+        with pytest.raises(Exception):
+            s4 = client.websocket_connect("/api/ws", headers=origin).__enter__()
+            s4.send_json({"token": t})
+            s4.receive_text()
+    finally:
+        for s in socks:
+            s.__exit__(None, None, None)

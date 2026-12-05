@@ -44,7 +44,7 @@ class DatasetStore:
     """
 
     @classmethod
-    def register_dataset(cls, filename: str, file_path: str, owner: str) -> str:
+    def register_dataset(cls, filename: str, file_path: str, owner: str, use_ai: bool = True) -> str:
         """
         Generates a unique dataset_id, stores an immutable original copy and a
         working copy, and inserts the metadata row into SQLite.
@@ -60,6 +60,7 @@ class DatasetStore:
         data = {
             "id": dataset_id,
             "owner": owner,
+            "use_ai": use_ai,
             "filename": filename,
             "file_path": work,
             "original_path": orig,
@@ -148,14 +149,29 @@ class DatasetStore:
             raise KeyError(f"Dataset {dataset_id} not found.")
 
         file_path = meta["file_path"]
-        fmt = meta["format"]
+        fmt = meta.get("working_format") or meta["format"]
 
         if fmt == "csv":
-            return pd.read_csv(file_path)
+            lz = meta.get("leading_zero_columns") or []
+            dtype_map = {c: str for c in lz} if lz else None
+            return pd.read_csv(file_path, encoding="utf-8", dtype=dtype_map)
         elif fmt == "xlsx":
             return pd.read_excel(file_path, engine="openpyxl")
         else:
             raise ValueError(f"Unsupported format: {fmt}")
+
+    @classmethod
+    def write_working_copy(cls, dataset_id: str, df: pd.DataFrame) -> None:
+        """Normalize the working copy to UTF-8 comma-delimited CSV atomically."""
+        ds = cls.get_dataset(dataset_id)
+        if not ds:
+            raise KeyError(f"Dataset {dataset_id} not found.")
+        base = os.path.splitext(ds["file_path"])[0]
+        work = base + ".csv"
+        tmp = work + ".tmp"
+        df.to_csv(tmp, index=False, encoding="utf-8")
+        os.replace(tmp, work)
+        cls.update_dataset(dataset_id, {"file_path": work, "working_format": "csv"})
 
     @classmethod
     def save_dataframe(cls, dataset_id: str, df: pd.DataFrame, owner: Optional[str] = None) -> None:
@@ -167,10 +183,12 @@ class DatasetStore:
             raise KeyError(f"Dataset {dataset_id} not found.")
 
         file_path = meta["file_path"]
-        fmt = meta["format"]
+        fmt = meta.get("working_format") or meta["format"]
 
         if fmt == "csv":
-            df.to_csv(file_path, index=False)
+            tmp = file_path + ".tmp"
+            df.to_csv(tmp, index=False, encoding="utf-8")
+            os.replace(tmp, file_path)
         elif fmt == "xlsx":
             df.to_excel(file_path, index=False, engine="openpyxl")
         else:
@@ -215,6 +233,18 @@ class DatasetStore:
             c.close()
         logger.info("dataset_deleted", dataset_id=dataset_id)
         return True
+
+    @classmethod
+    def delete_all_for_owner(cls, owner: str) -> int:
+        """
+        Deletes all datasets and physical files belonging to owner.
+        """
+        c = _conn()
+        try:
+            rows = c.execute("SELECT id FROM datasets WHERE owner=?", (owner,)).fetchall()
+        finally:
+            c.close()
+        return sum(1 for r in rows if cls.delete(r["id"], owner))
 
     @classmethod
     def purge_older_than(cls, hours: int) -> int:

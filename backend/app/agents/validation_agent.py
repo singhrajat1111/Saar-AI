@@ -14,9 +14,10 @@ class ValidationAgent:
     auto-detects CSV text encodings, and extracts preliminary metadata.
     """
     
-    def __init__(self, file_path: str, file_type: str = "csv"):
+    def __init__(self, file_path: str, file_type: str = "csv", sheet: str | None = None):
         self.file_path = file_path
         self.file_type = file_type.lower()
+        self.sheet = sheet
         
         if self.file_type == "csv":
             self.connector = CSVConnector()
@@ -61,7 +62,7 @@ class ValidationAgent:
         if not os.path.exists(self.file_path):
             error_obj = ValidationErrorModel(
                 code=ValidationCode.CORRUPTED_FILE,
-                message=f"File path does not exist: {self.file_path}",
+                message="The uploaded file could not be found.",
                 recoverable=False,
                 recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
             ).model_dump()
@@ -90,9 +91,19 @@ class ValidationAgent:
             # Gather metadata based on file type
             kwargs = {}
             if self.file_type == "csv":
+                from app.core.ingest_helpers import sniff_delimiter, sniff_decimal
+
                 encoding = self.detect_encoding()
                 logger.info("csv_encoding_detected", encoding=encoding)
+                with open(self.file_path, "r", encoding=encoding, errors="replace") as f:
+                    text_sample = f.read(65536)
+                sep = sniff_delimiter(text_sample)
+                decimal = sniff_decimal(text_sample, sep)
                 kwargs["encoding"] = encoding
+                kwargs["sep"] = sep
+                kwargs["decimal"] = decimal
+            elif self.file_type == "xlsx" and self.sheet:
+                kwargs["sheet_name"] = self.sheet
                 
             metadata = self.connector.get_metadata(self.file_path, **kwargs)
             if not metadata or not metadata.get("is_valid"):
@@ -118,7 +129,7 @@ class ValidationAgent:
             logger.error("validation_agent_error", error=str(e))
             error_obj = ValidationErrorModel(
                 code=ValidationCode.CORRUPTED_FILE,
-                message=f"Corrupted or invalid file structure: {str(e)}",
+                message="The file could not be parsed. Check that it is a valid CSV/XLSX and try again.",
                 recovery=DatasetValidator.get_recovery_guidance(ValidationCode.CORRUPTED_FILE),
             ).model_dump()
             return {"status": "failed", "error_object": error_obj}

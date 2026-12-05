@@ -14,7 +14,6 @@ import {
   FileSpreadsheet, 
   ArrowRight,
   Sparkles,
-  HelpCircle,
   Trash2,
   RotateCcw
 } from "lucide-react";
@@ -152,6 +151,18 @@ export default function DatasetsPage() {
     }
   };
 
+  const handleEndSession = async () => {
+    setDeleting(true);
+    try {
+      await authedFetch("/api/datasets", { method: "DELETE" });
+    } finally {
+      localStorage.removeItem("saar_session_token");
+      reset();
+      setDeleting(false);
+      window.location.reload();
+    }
+  };
+
   const handleResetToOriginal = async () => {
     if (!datasetId) return;
     setResetting(true);
@@ -187,7 +198,25 @@ export default function DatasetsPage() {
           <p className="text-sm text-muted-foreground mt-1">
             File: <code className="text-primary font-mono">{datasetResults.filename}</code> | 
             Records: <span className="font-semibold text-foreground">{(datasetResults.rows_count || 0).toLocaleString()}</span> | 
-            Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span>
+            Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span> |{" "}
+            {datasetResults.delimiter && (
+              <>
+                Delimiter: <code className="text-foreground">{datasetResults.delimiter === "\t" ? "\\t" : datasetResults.delimiter}</code> |{" "}
+                Decimal: <code className="text-foreground">{datasetResults.decimal || "."}</code> |{" "}
+              </>
+            )}
+            {datasetResults.active_sheet && (
+              <>
+                Sheet: <code className="text-foreground">{datasetResults.active_sheet}</code>
+                {Array.isArray(datasetResults.sheet_names) && datasetResults.sheet_names.length > 1 && (
+                  <span className="text-amber-400"> (1 of {datasetResults.sheet_names.length})</span>
+                )} |{" "}
+              </>
+            )}
+            AI Narration:{" "}
+            <span className={datasetResults.use_ai === false ? "text-amber-400 font-medium" : "text-emerald-400 font-medium"}>
+              {datasetResults.use_ai === false ? "Off (local rules)" : "Enabled"}
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -208,6 +237,14 @@ export default function DatasetsPage() {
             className="px-3 py-2 text-sm font-medium rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" /> {deleting ? "Deleting..." : "Delete my data"}
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleEndSession}
+            className="px-3 py-2 text-sm font-medium rounded-lg border border-border text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            End session &amp; delete my data
           </button>
           <button
             type="button"
@@ -546,7 +583,7 @@ export default function DatasetsPage() {
                     
                     // Extract normality tests from the numeric profile columns
                     const normalityTests = Object.entries(numericStats)
-                      .filter(([col, stats]: [string, any]) => stats.normality)
+                      .filter(([, stats]: [string, any]) => stats.normality)
                       .map(([col, stats]: [string, any]) => ({
                         test_type: "Normality Test",
                         test_name: `Shapiro-Wilk Normality Test on '${col}'`,

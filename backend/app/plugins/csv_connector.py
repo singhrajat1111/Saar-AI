@@ -49,7 +49,20 @@ class CSVConnector(BaseDataConnector):
                 raw_headers = []
                 
             from app.core.upload_guard import MAX_ROWS, MAX_COLS
-            df = pd.read_csv(source, nrows=MAX_ROWS + 1, **kwargs)
+            from app.core.ingest_helpers import leading_zero_columns
+
+            lz_cols: list[str] = []
+            try:
+                sample_str = pd.read_csv(source, nrows=2000, dtype=str, keep_default_na=False, **kwargs)
+                lz_cols = leading_zero_columns(sample_str)
+            except Exception:
+                lz_cols = []
+
+            read_kwargs = {**kwargs}
+            if lz_cols:
+                read_kwargs["dtype"] = {c: str for c in lz_cols}
+
+            df = pd.read_csv(source, nrows=MAX_ROWS + 1, **read_kwargs)
             from app.core.dataset_validator import DatasetValidator, ValidationErrorModel, ValidationCode
             if len(df) > MAX_ROWS or len(df.columns) > MAX_COLS:
                 return {
@@ -74,6 +87,9 @@ class CSVConnector(BaseDataConnector):
                 "inferred_types": {col: str(dtype) for col, dtype in df.dtypes.items()},
                 "is_valid": True,
                 "warnings": [w.model_dump() for w in warnings],
+                "delimiter": kwargs.get("sep", ","),
+                "decimal": kwargs.get("decimal", "."),
+                "leading_zero_columns": lz_cols,
                 "dataframe": df,
             }
         except pd.errors.EmptyDataError:

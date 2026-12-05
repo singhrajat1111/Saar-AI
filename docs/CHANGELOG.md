@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.0] — 2026-12-05
+
+### Product Correctness & Robustness
+- Canonical UTF-8 CSV working copy normalization so non-UTF-8 files work across all downstream routes
+- Deterministic datetime format inference with `AMBIGUOUS_DATE_FORMAT` warning and non-finite JSON float sanitization
+- Ranked ML target suggestions (`ml_targets.py`) excluding identifiers, supporting boolean targets, and exposing ranking reasons in the UI
+- Automatic CSV delimiter (`,`, `;`, `\t`, `|`), decimal (`.` / `,`), and leading-zero column detection
+- Multi-sheet `.xlsx` handling: defaults to first non-empty sheet, emits `MULTIPLE_SHEETS` warning, and supports `sheet` selection on upload
+- Wide-dataset EDA optimization (vectorized stats, top-variance correlation/normality, bulk cleaning recommendations) and cooperative `Deadline` job timeout (`JOB_TIMEOUT_S`)
+- Empty (`EMPTY_COLUMN` vs `CONSTANT_COLUMN`), >60% null (`drop or flag`), and unique-integer identifier schema/EDA fixes
+- Cleaned up all ESLint warnings in `frontend/src` and updated `README.md`
+
 ## [1.1.0] — 2026-12-01
 
 ### Security & Hardening

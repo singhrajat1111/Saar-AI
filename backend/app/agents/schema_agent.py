@@ -21,25 +21,19 @@ class SchemaAgent:
         n_unique = series.nunique()
         n_total = len(series)
         
-        if n_total == 0:
-            return "categorical"
+        if n_total == 0 or series.isna().all():
+            return "unknown"
             
         # 1. Check for Datetime
         if pd.api.types.is_datetime64_any_dtype(dtype):
             return "datetime"
             
-        # If object/string, try to see if it parses as date
+        # If object/string, try to see if it parses as date with a consistent format
         if pd.api.types.is_object_dtype(dtype) or pd.api.types.is_string_dtype(dtype):
-            # Sample a few non-null values to verify date parsing
-            non_nulls = series.dropna().head(10)
-            if not non_nulls.empty:
-                try:
-                    # If it parses as date, check if it fits date criteria
-                    parsed = pd.to_datetime(non_nulls, errors='coerce')
-                    if parsed.notnull().all():
-                        return "datetime"
-                except Exception:
-                    pass
+            from app.core.ingest_helpers import infer_datetime_format
+            fmt, _ = infer_datetime_format(series, sample=100)
+            if fmt is not None:
+                return "datetime"
                     
         # 2. Check for Boolean (including categorical representations)
         if pd.api.types.is_bool_dtype(dtype):
@@ -55,9 +49,13 @@ class SchemaAgent:
                 if set(unique_vals).issubset(b_set):
                     return "boolean"
 
-        # 3. Check for Numeric
+        # 3. Check for Numeric (detect unique integer identifiers first)
         if pd.api.types.is_numeric_dtype(dtype):
-            # Float or Int with many unique values, or if column name suggests numeric
+            from app.agents.ml_targets import is_identifier_like
+            if pd.api.types.is_integer_dtype(dtype) and series.isna().sum() == 0 and n_unique == n_total and (
+                n_total > 2 or is_identifier_like(str(col))
+            ):
+                return "identifier"
             return "numeric"
 
         # 4. Check for Text vs Identifier vs Categorical
@@ -85,20 +83,27 @@ class SchemaAgent:
         logger.info("schema_agent_start", columns=len(self.df.columns))
         
         try:
+            from app.core.ingest_helpers import infer_datetime_format
             schema_info = []
             for col in self.df.columns:
                 series = self.df[col]
                 dtype_name = str(series.dtype)
                 semantic_type = self._infer_semantic_type(col, series)
-                
-                schema_info.append({
+
+                col_entry = {
                     "column_name": col,
                     "pandas_dtype": dtype_name,
                     "semantic_type": semantic_type,
                     "unique_values": int(series.nunique()),
                     "null_count": int(series.isnull().sum()),
                     "null_percentage": round(float(series.isnull().sum() / len(self.df) * 100), 2) if len(self.df) > 0 else 0.0
-                })
+                }
+                if semantic_type == "datetime" and not pd.api.types.is_datetime64_any_dtype(series.dtype):
+                    dt_fmt, dt_amb = infer_datetime_format(series, sample=1000)
+                    col_entry["datetime_format"] = dt_fmt
+                    col_entry["datetime_ambiguous"] = dt_amb
+
+                schema_info.append(col_entry)
                 
             logger.info("schema_agent_success", schema_size=len(schema_info))
             return {
@@ -107,4 +112,4 @@ class SchemaAgent:
             }
         except Exception as e:
             logger.error("schema_agent_error", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "Schema detection step failed"}

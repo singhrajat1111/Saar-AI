@@ -1,4 +1,4 @@
-# 🚀 SAAR AI v1.1.0
+# 🚀 SAAR AI v1.2.0
 ### Discover the Essence of Your Data
 
 SAAR AI is an AI-powered data analyst that automatically validates, cleans, analyzes, and explains datasets in a single workflow.
@@ -9,10 +9,12 @@ Upload a CSV or Excel file, and SAAR generates a complete executive analytics da
 
 ## ✨ Features
 
-### 📂 Dataset Upload
-- CSV & Excel support
-- Automatic dataset registration
-- Real-time processing pipeline
+### 📂 Dataset Upload & Ingestion
+- **Supported formats:** `.csv` and `.xlsx` (single-sheet analysis per upload; multi-sheet `.xlsx` files default to the first non-empty sheet with a `MULTIPLE_SHEETS` warning and optional `sheet` selection on `/api/upload`)
+- **Delimiters & decimals:** automatic sniffing for `,`, `;`, `\t`, `|` delimiters and `.` vs `,` decimal separators
+- **Encodings:** automatic encoding detection (`utf-8`, `utf-8-sig`, `latin-1`, `cp1252`, etc.) normalized to canonical UTF-8 CSV for downstream routes
+- **Leading-zero preservation:** ZIP/postal/ID codes with leading zeros are kept as strings
+- **Automatic dataset registration** & **real-time processing pipeline**
 
 ### ✅ Intelligent Validation
 Detects:
@@ -77,11 +79,11 @@ Generates:
 
 ### 🤖 Machine Learning Recommendations
 
-Heuristic-based suggestions (never trains models):
+Suggests candidate targets using column names and structure; it does not train models:
 
 - Suggested ML task (classification / regression / clustering)
 - Suggested candidate algorithms
-- Heuristic target column suggestions (based on column name patterns and cardinality)
+- Ranked target column candidates with human-readable reasons (excluding IDs)
 - Modeling readiness & reliability caveats
 
 ---
@@ -202,11 +204,19 @@ npm run dev
 
 ## 🌐 Deployment
 
+Live demo: `https://saar-ai-azure.vercel.app`
+
 Frontend:
 - Vercel
 
 Backend:
 - Render
+
+---
+
+## 📸 Screenshots
+
+Placeholder assets directory: `docs/img/` (add `dashboard.png`, `datasets.png`, `pipeline.gif` here).
 
 ---
 
@@ -231,7 +241,7 @@ The goal is to automate the repetitive work of a data analyst while keeping resu
 
 ## 📌 Current Version
 
-**SAAR AI v1.0**
+**SAAR AI v1.2.0**
 
 ### Stable Features
 
@@ -268,13 +278,14 @@ The goal is to automate the repetitive work of a data analyst while keeping resu
 
 ## 📐 How the Quality Score Works
 
-Every dataset starts at **100** and receives deterministic deductions based on EDA findings:
+Every dataset starts at **100** (floor **10**) and receives deterministic deductions based on EDA findings:
 - **Missing values:** up to `-25` (`min(25, missing_pct * 0.5)`)
 - **Duplicate rows:** up to `-15` (`min(15, 3 + dup_pct * 0.5)`)
 - **Empty columns:** up to `-20` (`min(20, len(empty_cols) * 8)`)
 - **Constant columns:** up to `-15` (`min(15, len(constant_cols) * 4)`)
 - **Numerical outliers:** up to `-10` (`min(10, outlier_pct * 0.2)`)
-- **Multicollinearity:** deductions for highly correlated feature pairs
+- **Multicollinearity:** up to `-10` (`min(10, len(warnings) * 2)`)
+- **Sample-size reliability caps:** `UNRELIABLE` capped at `70`, `VERY_LIMITED` capped at `75`, `LIMITED` capped at `85`
 
 ---
 
@@ -283,7 +294,7 @@ Every dataset starts at **100** and receives deterministic deductions based on E
 - **Retention:** Uploaded datasets and analysis results are isolated to your session (`X-Session-Token`) and automatically purged after **24 hours** (`RETENTION_HOURS`), or immediately via **Delete my data**.
 - **File Limits:** `.csv` and `.xlsx` files up to `25 MB` (`MAX_UPLOAD_MB`), `500,000` rows, and `500` columns.
 - **Third-Party AI:** When AI narration is enabled (`use_ai=true`), only aggregate schema and statistical summaries are sent to Google Gemini or OpenAI (sample/top values are omitted by default unless `SEND_SAMPLE_VALUES=true`). Uncheck **Use AI narration** on upload to run purely on the local Python rule engine.
-- **ML Scope:** SAAR suggests candidate tasks and target columns heuristically; it does not train or evaluate models.
+- **ML Scope:** SAAR suggests candidate targets using column names and structure; it does not train or evaluate models.
 
 ---
 

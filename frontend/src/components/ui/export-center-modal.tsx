@@ -40,8 +40,7 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
     const cleanBase = baseName.replace(/\s+/g, "_").replace(/,/g, "");
 
     if (format === "clean") {
-      const ext = filename.split(".").pop() || "csv";
-      return `${cleanBase}_cleaned.${ext}`;
+      return `${cleanBase}_cleaned.csv`;
     } else if (format === "json") {
       return `${cleanBase}_Report_${dateStr}_${timeStr}.json`;
     } else {
@@ -49,7 +48,7 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
       const ext = format === "markdown" ? "md" : format;
       return `${cleanBase}_${rtype}_Report_${dateStr}_${timeStr}.${ext}`;
     }
-  }, [format, reportType, baseName, filename]);
+  }, [format, reportType, baseName]);
 
   // Handle escape key to close
   useEffect(() => {
@@ -67,7 +66,7 @@ export function ExportCenterModal({ isOpen, onClose, datasetId, filename }: Expo
     setError(null);
     try {
       if (format === "clean") {
-        // Direct file download for clean dataset
+        // Direct file download for clean dataset (working copy is normalized to CSV)
         await downloadWithAuth(`/api/datasets/${datasetId}/download`, `${baseName}_cleaned.csv`);
         setLoading(false);
         onClose();

@@ -129,7 +129,7 @@ export function AIExplainModal({
   const { datasetId } = useDatasetStore();
 
   useEffect(() => {
-    if (!isOpen || !payload) return;
+    if (!isOpen || !payload || !datasetId) return;
     let cancelled = false;
 
     const fetchExplanation = async () => {
@@ -172,7 +172,7 @@ export function AIExplainModal({
     };
   }, [isOpen, type, level, payload, datasetId]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !datasetId) return null;
 
   const providerBadge =
     explanation?.provider === "gemini"

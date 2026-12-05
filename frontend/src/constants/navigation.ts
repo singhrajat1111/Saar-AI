@@ -2,8 +2,6 @@ import {
   LayoutDashboard,
   Database,
   BarChart3,
-  BrainCircuit,
-  MessageSquare,
   FileText,
   Settings,
 } from "lucide-react";

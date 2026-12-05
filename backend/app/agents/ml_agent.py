@@ -3,8 +3,14 @@ from typing import Dict, Any
 import pandas as pd
 import numpy as np
 from app.core.reliability_helper import ReliabilityHelper
+from app.agents.ml_targets import rank_targets, feature_columns
 
 logger = structlog.get_logger()
+
+_MODELS_BY_TASK = {
+    "Classification": ["Logistic Regression", "Random Forest Classifier", "LightGBM"],
+    "Regression": ["Linear Regression", "Random Forest Regressor", "XGBoost"],
+}
 
 class MLAgent:
     """
@@ -29,28 +35,10 @@ class MLAgent:
             total_rows = self.eda.get("quality", {}).get("total_rows", 0)
             assessment = ReliabilityHelper.assess(total_rows)
 
-            # Simple heuristic: Look for columns with "target", "label", "price", "is_", "has_"
             schema_list = self.schema.get("schema", [])
-            for col_info in schema_list:
-                col_name = col_info["column_name"].lower()
-                sem_type = col_info["semantic_type"]
-                
-                if sem_type == "numeric":
-                    features.append(col_info["column_name"])
-                    if any(keyword in col_name for keyword in ["price", "cost", "revenue", "amount", "total"]):
-                        potential_targets.append({
-                            "column": col_info["column_name"],
-                            "task": "Regression",
-                            "suggested_models": ["Linear Regression", "Random Forest Regressor", "XGBoost"]
-                        })
-                elif sem_type == "categorical":
-                    features.append(col_info["column_name"])
-                    if col_info["unique_values"] == 2 or any(keyword in col_name for keyword in ["is_", "has_", "status", "category"]):
-                        potential_targets.append({
-                            "column": col_info["column_name"],
-                            "task": "Classification",
-                            "suggested_models": ["Logistic Regression", "Random Forest Classifier", "LightGBM"]
-                        })
+            potential_targets = rank_targets(schema_list, total_rows, top=3)
+            for t in potential_targets:
+                t["suggested_models"] = _MODELS_BY_TASK.get(t["task"], [])
 
             if not assessment.can_model:
                 action_str = " ".join(f"{i+1}) {action}" for i, action in enumerate(assessment.recommended_actions))
@@ -65,13 +53,16 @@ class MLAgent:
                     "reasoning": reasoning
                 }]
                 potential_targets = []
+                features = feature_columns(schema_list, total_rows)
             else:
+                target_cols = {t["column"] for t in potential_targets}
+                features = feature_columns(schema_list, total_rows, exclude=target_cols)
                 if not potential_targets:
-                     recommendations.append({
-                         "task": "Clustering / Unsupervised Learning",
-                         "suggested_models": ["K-Means", "DBSCAN", "PCA"],
-                         "reasoning": "No obvious target variable detected. Clustering can help find hidden segments."
-                     })
+                    recommendations.append({
+                        "task": "Clustering / Unsupervised Learning",
+                        "suggested_models": ["K-Means", "DBSCAN", "PCA"],
+                        "reasoning": "No obvious target variable detected. Clustering can help find hidden segments."
+                    })
                  
             logger.info("ml_agent_success")
             return {
@@ -82,4 +73,4 @@ class MLAgent:
             }
         except Exception as e:
             logger.error("ml_agent_error", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "ML recommendation step failed"}

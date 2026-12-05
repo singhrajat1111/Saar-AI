@@ -6,38 +6,19 @@ from contextlib import asynccontextmanager
 import os
 import uuid
 
+if not os.getenv("REDIS_URL"):
+    raise RuntimeError(
+        "REDIS_URL environment variable is required. Configure Redis before starting SAAR AI."
+    )
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import structlog
 
+from app.core.config import ALLOWED_ORIGINS
+
 logger = structlog.get_logger()
-
-
-
-def get_cors_origins() -> list[str]:
-    # Allow local dev + deployed Vercel frontend.
-    # Can still be overridden/extended via CORS_ORIGINS env var.
-    default_origins = [
-        "http://localhost:3000",
-        "https://saar-ai-azure.vercel.app",
-    ]
-
-    raw_origins = os.getenv("CORS_ORIGINS")
-    if raw_origins:
-        env_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
-        # de-dupe while preserving order
-        seen = set()
-        merged = []
-        for o in [*default_origins, *env_origins]:
-            if o not in seen:
-                seen.add(o)
-                merged.append(o)
-        return merged
-
-    return default_origins
-
-ALLOWED_ORIGINS = get_cors_origins()
 
 
 @asynccontextmanager
@@ -45,12 +26,12 @@ async def lifespan(app: FastAPI):
     from app.core.dataset_store import DatasetStore
 
     retention_hours = int(os.getenv("RETENTION_HOURS", "24"))
-    DatasetStore.purge_older_than(retention_hours)
+    await asyncio.to_thread(DatasetStore.purge_older_than, retention_hours)
 
     async def _retention_loop():
         while True:
             await asyncio.sleep(86400)
-            DatasetStore.purge_older_than(retention_hours)
+            await asyncio.to_thread(DatasetStore.purge_older_than, retention_hours)
 
     task = asyncio.create_task(_retention_loop())
     try:

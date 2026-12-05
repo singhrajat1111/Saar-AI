@@ -150,8 +150,19 @@ class VisualizationAgent:
             if temp_df.empty:
                 return {}
                 
-            # Parse date
-            temp_df[date_col] = pd.to_datetime(temp_df[date_col], errors='coerce')
+            # Parse date using detected schema format if available
+            fmt = next(
+                (c.get("datetime_format") for c in self.schema if c.get("column_name") == date_col),
+                None,
+            )
+            if fmt:
+                temp_df[date_col] = pd.to_datetime(
+                    temp_df[date_col].astype("string").str.strip(), format=fmt, errors="coerce"
+                )
+            else:
+                from app.core.ingest_helpers import parse_datetime_column
+                parsed, _, _ = parse_datetime_column(temp_df[date_col])
+                temp_df[date_col] = parsed if parsed is not None else pd.to_datetime(temp_df[date_col], errors="coerce")
             temp_df = temp_df.dropna(subset=[date_col])
             
             # Sort by date
@@ -253,4 +264,4 @@ class VisualizationAgent:
             
         except Exception as e:
             logger.error("visualization_agent_failed", error=str(e))
-            return {"status": "failed", "reason": str(e)}
+            return {"status": "failed", "reason": "Visualization step failed"}
