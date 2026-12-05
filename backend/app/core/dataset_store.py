@@ -149,14 +149,27 @@ class DatasetStore:
             raise KeyError(f"Dataset {dataset_id} not found.")
 
         file_path = meta["file_path"]
-        fmt = meta["format"]
+        fmt = meta.get("working_format") or meta["format"]
 
         if fmt == "csv":
-            return pd.read_csv(file_path)
+            return pd.read_csv(file_path, encoding="utf-8")
         elif fmt == "xlsx":
             return pd.read_excel(file_path, engine="openpyxl")
         else:
             raise ValueError(f"Unsupported format: {fmt}")
+
+    @classmethod
+    def write_working_copy(cls, dataset_id: str, df: pd.DataFrame) -> None:
+        """Normalize the working copy to UTF-8 comma-delimited CSV atomically."""
+        ds = cls.get_dataset(dataset_id)
+        if not ds:
+            raise KeyError(f"Dataset {dataset_id} not found.")
+        base = os.path.splitext(ds["file_path"])[0]
+        work = base + ".csv"
+        tmp = work + ".tmp"
+        df.to_csv(tmp, index=False, encoding="utf-8")
+        os.replace(tmp, work)
+        cls.update_dataset(dataset_id, {"file_path": work, "working_format": "csv"})
 
     @classmethod
     def save_dataframe(cls, dataset_id: str, df: pd.DataFrame, owner: Optional[str] = None) -> None:
@@ -168,10 +181,12 @@ class DatasetStore:
             raise KeyError(f"Dataset {dataset_id} not found.")
 
         file_path = meta["file_path"]
-        fmt = meta["format"]
+        fmt = meta.get("working_format") or meta["format"]
 
         if fmt == "csv":
-            df.to_csv(file_path, index=False)
+            tmp = file_path + ".tmp"
+            df.to_csv(tmp, index=False, encoding="utf-8")
+            os.replace(tmp, file_path)
         elif fmt == "xlsx":
             df.to_excel(file_path, index=False, engine="openpyxl")
         else:

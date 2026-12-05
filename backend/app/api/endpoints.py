@@ -336,26 +336,28 @@ def download_dataset(
     if version == "original":
         return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
 
+    fmt = dataset.get("working_format") or dataset.get("format", "csv")
+    out_name = os.path.splitext(filename)[0] + ".csv" if fmt == "csv" else filename
+
     if safe_export:
         import io
-        fmt = dataset.get("format", "csv")
-        df = pd.read_csv(file_path) if fmt == "csv" else pd.read_excel(file_path, engine="openpyxl")
+        df = pd.read_csv(file_path, encoding="utf-8") if fmt == "csv" else pd.read_excel(file_path, engine="openpyxl")
         safe_df = neutralize_formulas(df)
         if fmt == "csv":
             return Response(
                 content=safe_df.to_csv(index=False).encode("utf-8"),
                 media_type="text/csv",
-                headers={"Content-Disposition": _disposition(filename), "X-Content-Type-Options": "nosniff"},
+                headers={"Content-Disposition": _disposition(out_name), "X-Content-Type-Options": "nosniff"},
             )
         buf = io.BytesIO()
         safe_df.to_excel(buf, index=False, engine="openpyxl")
         return Response(
             content=buf.getvalue(),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": _disposition(filename), "X-Content-Type-Options": "nosniff"},
+            headers={"Content-Disposition": _disposition(out_name), "X-Content-Type-Options": "nosniff"},
         )
 
-    return FileResponse(file_path, filename=filename, media_type="application/octet-stream")
+    return FileResponse(file_path, filename=out_name, media_type="application/octet-stream")
 
 @router.get("/datasets/{dataset_id}/report", dependencies=[Depends(per_owner("report", 30, 3600))])
 def get_dataset_report(dataset_id: str, format: str = "html", report_type: str = "technical", owner: str = Depends(current_owner)):

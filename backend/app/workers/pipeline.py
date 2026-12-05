@@ -158,6 +158,9 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
                 df = pd.read_excel(file_path, engine="openpyxl")
             else:
                 raise ValueError(f"Unsupported file type: {file_type}")
+
+        if dataset_id:
+            DatasetStore.write_working_copy(dataset_id, df)
         
         # 2. Schema Detection
         broadcast_update(owner, "Schema Detection", "processing")
