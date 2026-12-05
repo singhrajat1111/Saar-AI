@@ -200,6 +200,12 @@ export default function DatasetsPage() {
             File: <code className="text-primary font-mono">{datasetResults.filename}</code> | 
             Records: <span className="font-semibold text-foreground">{(datasetResults.rows_count || 0).toLocaleString()}</span> | 
             Columns: <span className="font-semibold text-foreground">{datasetResults.columns_count || 0}</span> |{" "}
+            {datasetResults.delimiter && (
+              <>
+                Delimiter: <code className="text-foreground">{datasetResults.delimiter === "\t" ? "\\t" : datasetResults.delimiter}</code> |{" "}
+                Decimal: <code className="text-foreground">{datasetResults.decimal || "."}</code> |{" "}
+              </>
+            )}
             AI Narration:{" "}
             <span className={datasetResults.use_ai === false ? "text-amber-400 font-medium" : "text-emerald-400 font-medium"}>
               {datasetResults.use_ai === false ? "Off (local rules)" : "Enabled"}

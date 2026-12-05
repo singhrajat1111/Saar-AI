@@ -352,7 +352,9 @@ def download_dataset(
 
     if safe_export:
         import io
-        df = pd.read_csv(file_path, encoding="utf-8") if fmt == "csv" else pd.read_excel(file_path, engine="openpyxl")
+        lz = dataset.get("leading_zero_columns") or []
+        dtype_map = {c: str for c in lz} if lz else None
+        df = pd.read_csv(file_path, encoding="utf-8", dtype=dtype_map) if fmt == "csv" else pd.read_excel(file_path, engine="openpyxl")
         safe_df = neutralize_formulas(df)
         if fmt == "csv":
             return Response(

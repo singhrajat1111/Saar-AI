@@ -76,3 +76,30 @@ def test_regression_target_prefers_revenue(client, two_users, ddmm_sales_csv):
     a, _ = two_users
     m = _meta(client, a, _upload(client, a, ddmm_sales_csv))
     assert m["ml_recommendations"]["potential_targets"][0]["column"] == "revenue"
+
+
+# ---- P4
+def test_semicolon_decimal_comma_detected(client, two_users, semicolon_latin1_csv):
+    a, _ = two_users
+    m = _meta(client, a, _upload(client, a, semicolon_latin1_csv, "fr.csv"))
+    cols = {c["column_name"]: c for c in m["schema"]}
+    assert list(cols) == ["id", "nom", "ville", "montant"]
+    assert cols["montant"]["semantic_type"] == "numeric"
+
+
+def test_sniffers():
+    assert sniff_delimiter("a;b;c\n1;2;3\n4;5;6\n") == ";"
+    assert sniff_delimiter("a\tb\n1\t2\n") == "\t"
+    assert sniff_decimal("id;m\n1;12,50\n2;7,25\n", ";") == ","
+    assert (
+        leading_zero_columns(pd.DataFrame({"zip": ["00123", "04567", "10001"], "n": ["1", "2", "3"]}))
+        == ["zip"]
+    )
+
+
+def test_leading_zeros_survive_cleaned_download(client, two_users):
+    a, _ = two_users
+    raw = ("zip,v\n" + "\n".join(f"{'%05d' % (1000 + i)},{i}" for i in range(80)) + "\n").encode()
+    ds = _upload(client, a, raw)
+    out = client.get(f"/api/datasets/{ds}/download", headers=a).text.splitlines()
+    assert out[1].startswith("01000,")

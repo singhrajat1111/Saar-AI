@@ -35,7 +35,6 @@
 
 ## Known Limitations
 
-- **Leading-zero loss in cleaned exports:** The working copy is re-serialized by pandas during cleaning, so identifier-like columns with leading zeros (e.g., ZIP codes) can lose leading zeros in cleaned exports. Download `?version=original` to retrieve the exact uploaded bytes.
 - **Per-process WebSocket cap:** `_WS_CONNS` tracks active WebSocket connections in process memory (`MAX_WS_PER_OWNER=3` per worker process), not globally across multiple backend instances.
 - **Non-expiring session tokens:** `X-Session-Token` bearers do not expire server-side; users can rotate/clear their session anytime via **End session & delete my data**, and datasets auto-expire after `RETENTION_HOURS`.
 - **Ephemeral storage on Render free tier:** On Render's free plan, `/tmp/saar_ai_storage` is wiped on service restart or redeploy. Persistent storage requires a paid disk or object storage.

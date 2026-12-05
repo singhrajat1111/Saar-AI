@@ -90,9 +90,17 @@ class ValidationAgent:
             # Gather metadata based on file type
             kwargs = {}
             if self.file_type == "csv":
+                from app.core.ingest_helpers import sniff_delimiter, sniff_decimal
+
                 encoding = self.detect_encoding()
                 logger.info("csv_encoding_detected", encoding=encoding)
+                with open(self.file_path, "r", encoding=encoding, errors="replace") as f:
+                    text_sample = f.read(65536)
+                sep = sniff_delimiter(text_sample)
+                decimal = sniff_decimal(text_sample, sep)
                 kwargs["encoding"] = encoding
+                kwargs["sep"] = sep
+                kwargs["decimal"] = decimal
                 
             metadata = self.connector.get_metadata(self.file_path, **kwargs)
             if not metadata or not metadata.get("is_valid"):

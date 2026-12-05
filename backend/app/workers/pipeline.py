@@ -147,6 +147,9 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         # Extract quality warnings and reuse parsed DataFrame from validation
         meta = validation.get("metadata", {})
         warnings = meta.get("warnings", [])
+        delimiter = meta.get("delimiter", ",")
+        decimal = meta.get("decimal", ".")
+        lz_cols = meta.get("leading_zero_columns", [])
         df = meta.pop("dataframe", None)
 
         if df is None:
@@ -245,7 +248,10 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
                 "ml_recommendations": ml,
                 "visualizations": viz.get("recommended_charts", []) if viz["status"] == "success" else [],
                 "ai_insights": llm,
-                "warnings": warnings
+                "warnings": warnings,
+                "delimiter": delimiter,
+                "decimal": decimal,
+                "leading_zero_columns": lz_cols,
             })
             
         logger.info("workflow_completed", file_path=file_path)

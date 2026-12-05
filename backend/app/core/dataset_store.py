@@ -152,7 +152,9 @@ class DatasetStore:
         fmt = meta.get("working_format") or meta["format"]
 
         if fmt == "csv":
-            return pd.read_csv(file_path, encoding="utf-8")
+            lz = meta.get("leading_zero_columns") or []
+            dtype_map = {c: str for c in lz} if lz else None
+            return pd.read_csv(file_path, encoding="utf-8", dtype=dtype_map)
         elif fmt == "xlsx":
             return pd.read_excel(file_path, engine="openpyxl")
         else:
