@@ -18,6 +18,8 @@ services:
         value: "25"
       - key: MAX_CONCURRENT_JOBS
         value: "2"
+      - key: JOB_TIMEOUT_S
+        value: "90"
       - key: SEND_SAMPLE_VALUES
         value: "false"
       - key: FORWARDED_ALLOW_IPS

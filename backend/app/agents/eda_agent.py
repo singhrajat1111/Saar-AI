@@ -2,7 +2,8 @@ import pandas as pd
 import numpy as np
 import scipy.stats as stats
 import structlog
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+from app.core.deadline import Deadline, JobTimeout
 
 logger = structlog.get_logger()
 
@@ -37,119 +38,194 @@ class EDAAgent:
     and runs hypothesis tests (Normality, T-Test, ANOVA, Chi-Square).
     """
     
-    def __init__(self, dataframe: pd.DataFrame):
+    def __init__(self, dataframe: pd.DataFrame, deadline: Optional[Deadline] = None):
         self.df = dataframe
+        self.deadline = deadline
+
+    def _check_deadline(self) -> None:
+        if self.deadline is not None:
+            self.deadline.check()
 
     def execute(self) -> Dict[str, Any]:
         logger.info("eda_agent_start", rows=len(self.df), cols=len(self.df.columns))
         
         try:
+            self._check_deadline()
             # 1. Quality summary
             missing_vals = self.df.isnull().sum().to_dict()
             missing_pct = (self.df.isnull().sum() / len(self.df) * 100).to_dict() if len(self.df) > 0 else {col: 0.0 for col in self.df.columns}
             duplicates = int(self.df.duplicated().sum()) if len(self.df) > 0 else 0
             memory_usage = int(self.df.memory_usage(deep=True).sum())
-            
-            # Detect constant, empty, and high-cardinality columns
+
+            # Compute nunique once per column and reuse
+            nunique_map = self.df.nunique().to_dict()
+
+            # Detect constant and empty columns (empty columns are NOT constant)
             empty_cols = [col for col, count in missing_vals.items() if count == len(self.df)] if len(self.df) > 0 else []
-            constant_cols = [col for col in self.df.columns if self.df[col].nunique() == 1]
-            
+            empty_set = set(empty_cols)
+            constant_cols = [col for col in self.df.columns if col not in empty_set and nunique_map.get(col, 0) == 1]
+
             # Separate numeric and categorical columns
             numeric_cols = self.df.select_dtypes(include=[np.number]).columns.tolist()
-            # Exclude identifiers and text from standard categorical stats if needed,
-            # but we can do it for all non-numeric columns.
             categorical_cols = self.df.select_dtypes(exclude=[np.number]).columns.tolist()
-            
+
             numeric_stats = {}
             categorical_stats = {}
-            
-            # 2. Detailed Numerical Stats
-            for col in numeric_cols:
-                series = self.df[col].dropna()
-                if series.empty:
-                    continue
-                    
-                # Descriptive metrics
-                mean_val = series.mean()
-                median_val = series.median()
-                mode_series = series.mode()
-                mode_val = mode_series.iloc[0] if not mode_series.empty else None
-                var_val = series.var()
-                std_val = series.std()
-                min_val = series.min()
-                max_val = series.max()
-                
-                # Skewness & Kurtosis
-                try:
-                    skew_val = float(stats.skew(series)) if len(series) >= 3 else 0.0
+
+            # 2. Detailed Numerical Stats (wide mode when > 60 numeric columns)
+            wide_mode = len(numeric_cols) > 60
+            normality_cols = set(numeric_cols)
+            if wide_mode:
+                num_df = self.df[numeric_cols]
+                desc = num_df.describe()
+                skews = num_df.skew(numeric_only=True)
+                kurts = num_df.kurt(numeric_only=True)
+                vars_ = num_df.var(numeric_only=True)
+                q25_s = num_df.quantile(0.25)
+                q50_s = num_df.quantile(0.50)
+                q75_s = num_df.quantile(0.75)
+                p5_s = num_df.quantile(0.05)
+                p95_s = num_df.quantile(0.95)
+                iqr_s = q75_s - q25_s
+                lower_s = q25_s - 1.5 * iqr_s
+                upper_s = q75_s + 1.5 * iqr_s
+                outlier_counts = ((num_df < lower_s) | (num_df > upper_s)).sum()
+                modes_df = num_df.mode()
+                normality_cols = set(vars_.nlargest(20).index.tolist())
+
+                for col in numeric_cols:
+                    self._check_deadline()
+                    non_null_n = int(desc.at["count", col]) if col in desc.columns else 0
+                    if non_null_n == 0:
+                        continue
+                    skew_val = float(skews.get(col, 0.0))
                     if np.isnan(skew_val) or np.isinf(skew_val):
                         skew_val = 0.0
-                except Exception:
-                    skew_val = 0.0
-
-                try:
-                    kurt_val = float(stats.kurtosis(series)) if len(series) >= 3 else 0.0
+                    kurt_val = float(kurts.get(col, 0.0))
                     if np.isnan(kurt_val) or np.isinf(kurt_val):
                         kurt_val = 0.0
-                except Exception:
-                    kurt_val = 0.0
-                
-                # Percentiles
-                q25 = series.quantile(0.25)
-                q50 = series.quantile(0.50)
-                q75 = series.quantile(0.75)
-                p5 = series.quantile(0.05)
-                p95 = series.quantile(0.95)
-                
-                # Outlier detection (IQR)
-                iqr = q75 - q25
-                lower_bound = q25 - 1.5 * iqr
-                upper_bound = q75 + 1.5 * iqr
-                outliers = series[(series < lower_bound) | (series > upper_bound)]
-                outliers_count = len(outliers)
-                outliers_pct = (outliers_count / len(series)) * 100 if len(series) > 0 else 0.0
-                
-                # Normality Test (Shapiro-Wilk for N <= 5000, D'Agostino for N > 5000)
-                norm_stat, norm_p = 0.0, 1.0
-                is_normal = True
-                if len(series) >= 8:
-                    try:
-                        if len(series) <= 5000:
-                            norm_stat, norm_p = stats.shapiro(series)
-                        else:
-                            norm_stat, norm_p = stats.normaltest(series)
-                        is_normal = bool(norm_p >= 0.05)
-                    except Exception:
-                        pass
-                
-                numeric_stats[col] = {
-                    "mean": mean_val,
-                    "median": median_val,
-                    "mode": mode_val,
-                    "variance": var_val,
-                    "std": std_val,
-                    "min": min_val,
-                    "max": max_val,
-                    "skewness": skew_val,
-                    "kurtosis": kurt_val,
-                    "q25": q25,
-                    "q50": q50,
-                    "q75": q75,
-                    "p5": p5,
-                    "p95": p95,
-                    "outliers_count": outliers_count,
-                    "outliers_pct": round(outliers_pct, 2),
-                    "normality": {
-                        "stat": norm_stat,
-                        "p_value": norm_p,
-                        "is_normal": is_normal
+                    outliers_count = int(outlier_counts.get(col, 0))
+                    outliers_pct = (outliers_count / non_null_n) * 100 if non_null_n > 0 else 0.0
+                    mode_val = modes_df[col].iloc[0] if (col in modes_df.columns and not modes_df[col].dropna().empty) else None
+
+                    norm_stat, norm_p, is_normal = 0.0, 1.0, True
+                    if col in normality_cols and non_null_n >= 8:
+                        s_sample = self.df[col].dropna()
+                        if len(s_sample) > 5000:
+                            s_sample = s_sample.sample(5000, random_state=0)
+                        try:
+                            norm_stat, norm_p = stats.shapiro(s_sample)
+                            is_normal = bool(norm_p >= 0.05)
+                        except Exception:
+                            pass
+
+                    numeric_stats[col] = {
+                        "mean": desc.at["mean", col],
+                        "median": q50_s[col],
+                        "mode": mode_val,
+                        "variance": vars_.get(col, 0.0),
+                        "std": desc.at["std", col],
+                        "min": desc.at["min", col],
+                        "max": desc.at["max", col],
+                        "skewness": skew_val,
+                        "kurtosis": kurt_val,
+                        "q25": q25_s[col],
+                        "q50": q50_s[col],
+                        "q75": q75_s[col],
+                        "p5": p5_s[col],
+                        "p95": p95_s[col],
+                        "outliers_count": outliers_count,
+                        "outliers_pct": round(outliers_pct, 2),
+                        "normality": {
+                            "stat": norm_stat,
+                            "p_value": norm_p,
+                            "is_normal": is_normal,
+                        },
                     }
-                }
+            else:
+                for col in numeric_cols:
+                    self._check_deadline()
+                    series = self.df[col].dropna()
+                    if series.empty:
+                        continue
+
+                    mean_val = series.mean()
+                    median_val = series.median()
+                    mode_series = series.mode()
+                    mode_val = mode_series.iloc[0] if not mode_series.empty else None
+                    var_val = series.var()
+                    std_val = series.std()
+                    min_val = series.min()
+                    max_val = series.max()
+
+                    try:
+                        skew_val = float(stats.skew(series)) if len(series) >= 3 else 0.0
+                        if np.isnan(skew_val) or np.isinf(skew_val):
+                            skew_val = 0.0
+                    except Exception:
+                        skew_val = 0.0
+
+                    try:
+                        kurt_val = float(stats.kurtosis(series)) if len(series) >= 3 else 0.0
+                        if np.isnan(kurt_val) or np.isinf(kurt_val):
+                            kurt_val = 0.0
+                    except Exception:
+                        kurt_val = 0.0
+
+                    q25 = series.quantile(0.25)
+                    q50 = series.quantile(0.50)
+                    q75 = series.quantile(0.75)
+                    p5 = series.quantile(0.05)
+                    p95 = series.quantile(0.95)
+
+                    iqr = q75 - q25
+                    lower_bound = q25 - 1.5 * iqr
+                    upper_bound = q75 + 1.5 * iqr
+                    outliers = series[(series < lower_bound) | (series > upper_bound)]
+                    outliers_count = len(outliers)
+                    outliers_pct = (outliers_count / len(series)) * 100 if len(series) > 0 else 0.0
+
+                    norm_stat, norm_p = 0.0, 1.0
+                    is_normal = True
+                    if len(series) >= 8:
+                        try:
+                            if len(series) <= 5000:
+                                norm_stat, norm_p = stats.shapiro(series)
+                            else:
+                                norm_stat, norm_p = stats.normaltest(series)
+                            is_normal = bool(norm_p >= 0.05)
+                        except Exception:
+                            pass
+
+                    numeric_stats[col] = {
+                        "mean": mean_val,
+                        "median": median_val,
+                        "mode": mode_val,
+                        "variance": var_val,
+                        "std": std_val,
+                        "min": min_val,
+                        "max": max_val,
+                        "skewness": skew_val,
+                        "kurtosis": kurt_val,
+                        "q25": q25,
+                        "q50": q50,
+                        "q75": q75,
+                        "p5": p5,
+                        "p95": p95,
+                        "outliers_count": outliers_count,
+                        "outliers_pct": round(outliers_pct, 2),
+                        "normality": {
+                            "stat": norm_stat,
+                            "p_value": norm_p,
+                            "is_normal": is_normal,
+                        },
+                    }
                 
             # 3. Detailed Categorical Stats
             for col in categorical_cols:
+                self._check_deadline()
                 series = self.df[col].dropna()
-                n_unique = series.nunique()
+                n_unique = int(nunique_map.get(col, 0))
                 
                 # Top value distributions
                 value_counts = series.value_counts().head(10)
@@ -181,14 +257,21 @@ class EDAAgent:
                 except Exception:
                     return False
             valid_corr_cols = [col for col in numeric_cols if col in numeric_stats and is_valid_variance(numeric_stats[col].get("variance"))]
-            
+            if len(valid_corr_cols) > 40:
+                valid_corr_cols = sorted(
+                    valid_corr_cols,
+                    key=lambda c: float(numeric_stats[c].get("variance") or 0.0),
+                    reverse=True,
+                )[:40]
+
             if len(valid_corr_cols) >= 2:
+                self._check_deadline()
                 corr_matrix = self.df[valid_corr_cols].corr()
                 if hasattr(corr_matrix, 'round'):
                     corr_df = corr_matrix.round(3)
                 else:
                     corr_df = round(corr_matrix, 3)
-                
+
                 if hasattr(corr_df, 'columns'):
                     for col in corr_df.columns:
                         correlations_matrix[col] = corr_df[col].to_dict()
@@ -196,23 +279,24 @@ class EDAAgent:
                     correlations_matrix = corr_df.to_dict()
                 else:
                     logger.warning("unexpected_corr_matrix_type", corr_type=type(corr_df))
-                    
-                # Pairwise significance and warnings
+
+                # Pre-fill medians once per column; only compute pearsonr for strong pairs
+                filled_cols = {
+                    c: self.df[c].fillna(numeric_stats[c]["median"])
+                    for c in valid_corr_cols
+                }
                 for i in range(len(valid_corr_cols)):
                     for j in range(i + 1, len(valid_corr_cols)):
                         col1 = valid_corr_cols[i]
                         col2 = valid_corr_cols[j]
-                        
-                        # Compute correlation p-value
-                        series1 = self.df[col1].fillna(self.df[col1].median())
-                        series2 = self.df[col2].fillna(self.df[col2].median())
-                        
+                        raw_coef = correlations_matrix.get(col1, {}).get(col2)
+                        if raw_coef is None or pd.isna(raw_coef) or abs(float(raw_coef)) < 0.7:
+                            continue
                         try:
-                            coef, p_val = stats.pearsonr(series1, series2)
+                            coef, p_val = stats.pearsonr(filled_cols[col1], filled_cols[col2])
                             coef = round(coef, 3)
                             p_val = round(p_val, 4)
-                            
-                            # Filter Strong Correlation
+
                             if abs(coef) >= 0.7:
                                 strong_correlations.append({
                                     "var1": col1,
@@ -221,8 +305,7 @@ class EDAAgent:
                                     "p_value": p_val,
                                     "significant": bool(p_val < 0.05)
                                 })
-                                
-                            # Multicollinearity Check
+
                             if abs(coef) >= 0.8:
                                 multicollinearity_warnings.append({
                                     "column": col1,
@@ -319,7 +402,7 @@ class EDAAgent:
                     cat2 = categorical_cols[j]
                     
                     # Ensure reasonable group sizes (2 to 10 unique values)
-                    if not (2 <= self.df[cat1].nunique() <= 10) or not (2 <= self.df[cat2].nunique() <= 10):
+                    if not (2 <= nunique_map.get(cat1, 0) <= 10) or not (2 <= nunique_map.get(cat2, 0) <= 10):
                         continue
                         
                     try:
@@ -364,6 +447,8 @@ class EDAAgent:
             # Return recursively sanitized dict to ensure JSON compliance
             return sanitize_data(eda_result)
             
+        except JobTimeout:
+            raise
         except Exception as e:
             logger.error("eda_agent_error", error=str(e))
             return {"status": "failed", "reason": "EDA step failed"}

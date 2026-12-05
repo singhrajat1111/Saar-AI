@@ -13,6 +13,7 @@ from app.agents.cleaning_agent import CleaningAgent
 from app.agents.visualization_agent import VisualizationAgent
 from app.core.dataset_store import DatasetStore
 from app.core.dataset_validator import ValidationErrorModel, ValidationCode, VALIDATOR_VERSION
+from app.core.deadline import Deadline, JobTimeout
 
 from typing import Optional, Dict, Any
 
@@ -27,8 +28,14 @@ _r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 GENERIC_STEP_ERROR = "This analysis step failed. Please try a different file or retry."
 
 
-def _fail(dataset_id: Optional[str], owner: str, step: str, code: str = "PIPELINE_STEP_FAILED") -> Dict[str, Any]:
-    broadcast_update(owner, step, "failed", GENERIC_STEP_ERROR)
+def _fail(
+    dataset_id: Optional[str],
+    owner: str,
+    step: str,
+    code: str = "PIPELINE_STEP_FAILED",
+    message: str = GENERIC_STEP_ERROR,
+) -> Dict[str, Any]:
+    broadcast_update(owner, step, "failed", message)
     if dataset_id:
         try:
             DatasetStore.update_dataset(
@@ -38,7 +45,7 @@ def _fail(dataset_id: Optional[str], owner: str, step: str, code: str = "PIPELIN
                     "validation_failed": True,
                     "failed_step": step,
                     "validation_code": code,
-                    "validation_message": GENERIC_STEP_ERROR,
+                    "validation_message": message,
                     "failed_at": pd.Timestamp.now().isoformat(),
                 },
             )
@@ -81,6 +88,9 @@ def broadcast_update(
 
         _r.publish(f"saar_channel_{owner}", json.dumps(payload))
         logger.info("broadcast_published", owner=owner, step=step, status=status)
+    except JobTimeout:
+        logger.warning("workflow_timeout", dataset_id=dataset_id)
+        return _fail(dataset_id, owner, "Pipeline", code="JOB_TIMEOUT", message="Analysis exceeded the time limit.")
     except Exception as e:
         logger.error("broadcast_publish_failed", error=str(e))
 
@@ -97,11 +107,13 @@ def process_dataset(
     """
     import time
     logger.info("workflow_started", file_path=file_path, dataset_id=dataset_id)
-    
+    deadline = Deadline()
+
     if dataset_id:
         DatasetStore.update_dataset(dataset_id, {"status": "processing"})
         
     try:
+        deadline.check()
         # Determine format from file path extension
         ext = os.path.splitext(file_path)[1].lower()
         file_type = ext.replace(".", "")
@@ -174,6 +186,7 @@ def process_dataset(
             DatasetStore.write_working_copy(dataset_id, df)
         
         # 2. Schema Detection
+        deadline.check()
         broadcast_update(owner, "Schema Detection", "processing")
         schema = SchemaAgent(df).execute()
         if schema["status"] == "failed":
@@ -192,18 +205,21 @@ def process_dataset(
         broadcast_update(owner, "Schema Detection", "completed")
         
         # 3. EDA & Statistics
+        deadline.check()
         broadcast_update(owner, "EDA & Statistics", "processing")
-        eda = EDAAgent(df).execute()
+        eda = EDAAgent(df, deadline=deadline).execute()
         if eda["status"] == "failed":
             return _fail(dataset_id, owner, "EDA & Statistics")
         broadcast_update(owner, "EDA & Statistics", "completed")
         
         # 3.5. Data Cleaning Detection
+        deadline.check()
         broadcast_update(owner, "Cleaning", "processing")
         cleaning_rec = CleaningAgent().detect_issues(schema.get("schema", []), eda)
         broadcast_update(owner, "Cleaning", "completed")
         
         # 4. ML Recommendation
+        deadline.check()
         broadcast_update(owner, "ML Recommendation", "processing")
         ml = MLAgent(schema, eda).execute()
         if ml["status"] == "failed":
@@ -211,11 +227,13 @@ def process_dataset(
         broadcast_update(owner, "ML Recommendation", "completed")
         
         # 4.5. Visualization Recommendations
+        deadline.check()
         broadcast_update(owner, "Visualizations", "processing")
         viz = VisualizationAgent(df, schema.get("schema", []), eda).execute()
         broadcast_update(owner, "Visualizations", "completed")
         
         # 5. LLM Prompting & Insight Generation
+        deadline.check()
         broadcast_update(owner, "AI Insight Generation", "processing")
         llm = LLMAgent(schema, eda, ml, use_ai=use_ai).execute()
         if llm["status"] == "failed":
@@ -273,6 +291,9 @@ def process_dataset(
             "results": results
         }
         
+    except JobTimeout:
+        logger.warning("workflow_timeout", dataset_id=dataset_id)
+        return _fail(dataset_id, owner, "Pipeline", code="JOB_TIMEOUT", message="Analysis exceeded the time limit.")
     except Exception as e:
         import traceback
         tb = traceback.format_exc()

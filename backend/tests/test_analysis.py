@@ -113,3 +113,24 @@ def test_multisheet_xlsx_warns_and_supports_sheet_choice(client, two_users, two_
     assert m["sheet_names"] == ["data", "other"] and m["active_sheet"] == "data"
     m2 = _meta(client, a, _upload(client, a, two_sheet_xlsx, "w.xlsx", sheet="other"))
     assert [c["column_name"] for c in m2["schema"]] == ["x", "y"]
+
+
+# ---- P6
+def test_wide_dataset_is_fast_and_recommendations_are_aggregated(client, two_users, wide_csv):
+    a, _ = two_users
+    t0 = time.time()
+    ds = _upload(client, a, wide_csv)
+    dt = time.time() - t0
+    print(f"\nWIDE_500x200_SECONDS={dt:.2f}")
+    assert dt < 8, f"too slow: {dt:.1f}s (target < 4s locally, CI allowance 2x)"
+    outlier_recs = [
+        r for r in _meta(client, a, ds)["cleaning_recommendations"] if r["type"] == "handle_outliers"
+    ]
+    assert len(outlier_recs) <= 5
+
+
+def test_job_timeout_marks_dataset_failed(client, two_users, titanic_csv, monkeypatch):
+    monkeypatch.setenv("JOB_TIMEOUT_S", "0.0001")
+    a, _ = two_users
+    m = _meta(client, a, _upload(client, a, titanic_csv))
+    assert m["status"] == "failed" and "time limit" in m["validation_message"].lower()
