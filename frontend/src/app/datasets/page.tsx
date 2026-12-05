@@ -206,6 +206,14 @@ export default function DatasetsPage() {
                 Decimal: <code className="text-foreground">{datasetResults.decimal || "."}</code> |{" "}
               </>
             )}
+            {datasetResults.active_sheet && (
+              <>
+                Sheet: <code className="text-foreground">{datasetResults.active_sheet}</code>
+                {Array.isArray(datasetResults.sheet_names) && datasetResults.sheet_names.length > 1 && (
+                  <span className="text-amber-400"> (1 of {datasetResults.sheet_names.length})</span>
+                )} |{" "}
+              </>
+            )}
             AI Narration:{" "}
             <span className={datasetResults.use_ai === false ? "text-amber-400 font-medium" : "text-emerald-400 font-medium"}>
               {datasetResults.use_ai === false ? "Off (local rules)" : "Enabled"}

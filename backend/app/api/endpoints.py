@@ -85,10 +85,10 @@ _JOBS = threading.BoundedSemaphore(int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 TMP_DIR = "/tmp/saar_ai_uploads"
 
 
-def _run_job(path: str, owner: str, dataset_id: str, use_ai: bool = True) -> None:
+def _run_job(path: str, owner: str, dataset_id: str, use_ai: bool = True, sheet: str | None = None) -> None:
     with _JOBS:
         try:
-            process_dataset(path, owner, dataset_id, use_ai=use_ai)
+            process_dataset(path, owner, dataset_id, use_ai=use_ai, sheet=sheet)
         except Exception as e:
             logger.error("job_crashed", dataset_id=dataset_id, error=repr(e))
             try:
@@ -143,6 +143,7 @@ async def upload_dataset(
     background: BackgroundTasks,
     file: UploadFile = File(...),
     use_ai: bool = Form(default=True),
+    sheet: str | None = Form(default=None),
     owner: str = Depends(current_owner),
 ):
     """
@@ -174,7 +175,7 @@ async def upload_dataset(
     if not dataset:
         raise HTTPException(status_code=500, detail="Failed to register dataset.")
 
-    background.add_task(_run_job, dataset["file_path"], owner, dataset_id, use_ai)
+    background.add_task(_run_job, dataset["file_path"], owner, dataset_id, use_ai, sheet)
     return {"status": "processing", "dataset_id": dataset_id, "filename": display}
 
 @router.get("/datasets")
@@ -318,7 +319,13 @@ def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
     if not ds:
         raise HTTPException(status_code=404, detail="Dataset not found")
     with _JOBS:
-        process_dataset(ds["file_path"], owner, dataset_id, use_ai=bool(ds.get("use_ai", True)))
+        process_dataset(
+            ds["file_path"],
+            owner,
+            dataset_id,
+            use_ai=bool(ds.get("use_ai", True)),
+            sheet=ds.get("active_sheet"),
+        )
     updated = DatasetStore.get_dataset(dataset_id, owner)
     return public_dataset(updated)
 

@@ -14,9 +14,10 @@ class ValidationAgent:
     auto-detects CSV text encodings, and extracts preliminary metadata.
     """
     
-    def __init__(self, file_path: str, file_type: str = "csv"):
+    def __init__(self, file_path: str, file_type: str = "csv", sheet: str | None = None):
         self.file_path = file_path
         self.file_type = file_type.lower()
+        self.sheet = sheet
         
         if self.file_type == "csv":
             self.connector = CSVConnector()
@@ -101,6 +102,8 @@ class ValidationAgent:
                 kwargs["encoding"] = encoding
                 kwargs["sep"] = sep
                 kwargs["decimal"] = decimal
+            elif self.file_type == "xlsx" and self.sheet:
+                kwargs["sheet_name"] = self.sheet
                 
             metadata = self.connector.get_metadata(self.file_path, **kwargs)
             if not metadata or not metadata.get("is_valid"):

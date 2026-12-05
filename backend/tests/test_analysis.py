@@ -103,3 +103,13 @@ def test_leading_zeros_survive_cleaned_download(client, two_users):
     ds = _upload(client, a, raw)
     out = client.get(f"/api/datasets/{ds}/download", headers=a).text.splitlines()
     assert out[1].startswith("01000,")
+
+
+# ---- P5
+def test_multisheet_xlsx_warns_and_supports_sheet_choice(client, two_users, two_sheet_xlsx):
+    a, _ = two_users
+    m = _meta(client, a, _upload(client, a, two_sheet_xlsx, "w.xlsx"))
+    assert "MULTIPLE_SHEETS" in [w["code"] for w in m["warnings"]]
+    assert m["sheet_names"] == ["data", "other"] and m["active_sheet"] == "data"
+    m2 = _meta(client, a, _upload(client, a, two_sheet_xlsx, "w.xlsx", sheet="other"))
+    assert [c["column_name"] for c in m2["schema"]] == ["x", "y"]

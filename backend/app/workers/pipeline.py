@@ -84,7 +84,13 @@ def broadcast_update(
     except Exception as e:
         logger.error("broadcast_publish_failed", error=str(e))
 
-def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None, use_ai: bool = True):
+def process_dataset(
+    file_path: str,
+    owner: str,
+    dataset_id: Optional[str] = None,
+    use_ai: bool = True,
+    sheet: Optional[str] = None,
+):
     """
     The Core Workflow Engine Pipeline.
     Chains the execution of all intelligent agents sequentially.
@@ -103,7 +109,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         # 1. Validation
         broadcast_update(owner, "Validation", "processing")
         start_time = time.time()
-        validation = ValidationAgent(file_path, file_type=file_type).execute()
+        validation = ValidationAgent(file_path, file_type=file_type, sheet=sheet).execute()
         duration_ms = int((time.time() - start_time) * 1000)
         
         if validation["status"] == "failed":
@@ -150,6 +156,8 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         delimiter = meta.get("delimiter", ",")
         decimal = meta.get("decimal", ".")
         lz_cols = meta.get("leading_zero_columns", [])
+        sheet_names = meta.get("sheet_names")
+        active_sheet = meta.get("active_sheet")
         df = meta.pop("dataframe", None)
 
         if df is None:
@@ -252,6 +260,7 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
                 "delimiter": delimiter,
                 "decimal": decimal,
                 "leading_zero_columns": lz_cols,
+                **({"sheet_names": sheet_names, "active_sheet": active_sheet} if sheet_names else {}),
             })
             
         logger.info("workflow_completed", file_path=file_path)
