@@ -71,6 +71,19 @@ class CleaningAgent:
                 continue
 
             if null_count > 0:
+                unique_count = col_info.get("unique_values", 0)
+                if null_pct > 60 and unique_count > 1:
+                    recommendations.append({
+                        "id": f"drop_or_flag_{col_name}",
+                        "type": "drop_columns",
+                        "column": col_name,
+                        "columns": [col_name],
+                        "issue": f"Column '{col_name}' is {null_pct:.1f}% missing across {unique_count} distinct values.",
+                        "recommendation": f"Drop column '{col_name}' or flag missingness rather than imputing >60% of values.",
+                        "severity": "high",
+                    })
+                    continue
+
                 strategy = "mode" if semantic_type in ["categorical", "boolean", "identifier"] else "median"
                 impute_recs.append({
                     "id": f"impute_{col_name}",

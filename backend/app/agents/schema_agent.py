@@ -21,8 +21,8 @@ class SchemaAgent:
         n_unique = series.nunique()
         n_total = len(series)
         
-        if n_total == 0:
-            return "categorical"
+        if n_total == 0 or series.isna().all():
+            return "unknown"
             
         # 1. Check for Datetime
         if pd.api.types.is_datetime64_any_dtype(dtype):
@@ -49,9 +49,13 @@ class SchemaAgent:
                 if set(unique_vals).issubset(b_set):
                     return "boolean"
 
-        # 3. Check for Numeric
+        # 3. Check for Numeric (detect unique integer identifiers first)
         if pd.api.types.is_numeric_dtype(dtype):
-            # Float or Int with many unique values, or if column name suggests numeric
+            from app.agents.ml_targets import is_identifier_like
+            if pd.api.types.is_integer_dtype(dtype) and series.isna().sum() == 0 and n_unique == n_total and (
+                n_total > 2 or is_identifier_like(str(col))
+            ):
+                return "identifier"
             return "numeric"
 
         # 4. Check for Text vs Identifier vs Categorical

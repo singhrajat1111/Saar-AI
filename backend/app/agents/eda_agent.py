@@ -38,9 +38,10 @@ class EDAAgent:
     and runs hypothesis tests (Normality, T-Test, ANOVA, Chi-Square).
     """
     
-    def __init__(self, dataframe: pd.DataFrame, deadline: Optional[Deadline] = None):
+    def __init__(self, dataframe: pd.DataFrame, deadline: Optional[Deadline] = None, schema_data: Optional[List[Dict[str, Any]]] = None):
         self.df = dataframe
         self.deadline = deadline
+        self.schema_data = schema_data
 
     def _check_deadline(self) -> None:
         if self.deadline is not None:
@@ -65,9 +66,19 @@ class EDAAgent:
             empty_set = set(empty_cols)
             constant_cols = [col for col in self.df.columns if col not in empty_set and nunique_map.get(col, 0) == 1]
 
-            # Separate numeric and categorical columns
-            numeric_cols = self.df.select_dtypes(include=[np.number]).columns.tolist()
-            categorical_cols = self.df.select_dtypes(exclude=[np.number]).columns.tolist()
+            # Separate numeric and categorical columns (exclude identifier columns from numeric analysis)
+            identifier_cols = {
+                c["column_name"] for c in (self.schema_data or [])
+                if c.get("semantic_type") == "identifier"
+            }
+            numeric_cols = [
+                c for c in self.df.select_dtypes(include=[np.number]).columns.tolist()
+                if c not in identifier_cols
+            ]
+            categorical_cols = [
+                c for c in self.df.select_dtypes(exclude=[np.number]).columns.tolist()
+                if c not in identifier_cols
+            ]
 
             numeric_stats = {}
             categorical_stats = {}

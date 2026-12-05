@@ -45,6 +45,7 @@ class ValidationCode(str, Enum):
     VERY_SMALL_DATASET    = "VERY_SMALL_DATASET"
     ONE_ROW_DATASET       = "ONE_ROW_DATASET"
     ONE_COLUMN_DATASET    = "ONE_COLUMN_DATASET"
+    EMPTY_COLUMN          = "EMPTY_COLUMN"
     CONSTANT_COLUMN       = "CONSTANT_COLUMN"
     MIXED_DATATYPE_COLUMN = "MIXED_DATATYPE_COLUMN"
     LONG_COLUMN_NAME      = "LONG_COLUMN_NAME"
@@ -101,6 +102,9 @@ RECOVERY_GUIDANCE: Dict[str, str] = {
     ValidationCode.HIGH_OUTLIERS: (
         "Review and clip extreme outliers to the 1.5×IQR boundary, "
         "or apply a robust scaler before modeling."
+    ),
+    ValidationCode.EMPTY_COLUMN: (
+        "Drop empty columns since they contain 100% missing values and carry no analytical signal."
     ),
     ValidationCode.CONSTANT_COLUMN: (
         "Retain constant columns for descriptive summaries. "
@@ -620,23 +624,20 @@ class DatasetValidator:
             if null_count == total_rows:
                 warnings.append(
                     ValidationWarningModel(
-                        code=ValidationCode.CONSTANT_COLUMN,
+                        code=ValidationCode.EMPTY_COLUMN,
                         column=col_str,
                         affected_columns=[col_str],
                         message=(
-                            f"Column '{col_str}' is entirely empty (all values are null), "
-                            "which means it has zero variance. Empty columns can be retained "
-                            "for descriptive review, but they add no analytical value and are "
-                            "generally not useful for predictive modeling."
+                            f"Column '{col_str}' is entirely empty (all values are null). "
+                            "Empty columns add no analytical value and should be dropped."
                         ),
                         explanation=(
                             "A fully missing column is structurally valid, but it carries no "
                             "analytical signal until populated."
                         ),
                         metadata={"missing_count": null_count, "missing_percentage": 100.0},
-                        recommendation=(
-                            "Drop empty columns before modeling, or populate them if they are "
-                            "intended to carry meaningful information."
+                        recommendation=DatasetValidator.get_recovery_guidance(
+                            ValidationCode.EMPTY_COLUMN
                         ),
                     )
                 )

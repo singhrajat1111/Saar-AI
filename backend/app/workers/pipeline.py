@@ -207,7 +207,7 @@ def process_dataset(
         # 3. EDA & Statistics
         deadline.check()
         broadcast_update(owner, "EDA & Statistics", "processing")
-        eda = EDAAgent(df, deadline=deadline).execute()
+        eda = EDAAgent(df, deadline=deadline, schema_data=schema["schema"]).execute()
         if eda["status"] == "failed":
             return _fail(dataset_id, owner, "EDA & Statistics")
         broadcast_update(owner, "EDA & Statistics", "completed")

@@ -134,3 +134,46 @@ def test_job_timeout_marks_dataset_failed(client, two_users, titanic_csv, monkey
     a, _ = two_users
     m = _meta(client, a, _upload(client, a, titanic_csv))
     assert m["status"] == "failed" and "time limit" in m["validation_message"].lower()
+
+
+# ---- P7
+def test_all_null_column_is_empty_not_constant(client, two_users):
+    a, _ = two_users
+    raw = b"a,empty_col,const_col\n1,,x\n2,,x\n3,,x\n4,,x\n"
+    m = _meta(client, a, _upload(client, a, raw, "empty.csv"))
+    codes_by_col = {}
+    for w in m.get("warnings", []):
+        codes_by_col.setdefault(w.get("column"), set()).add(w.get("code"))
+    assert "EMPTY_COLUMN" in codes_by_col.get("empty_col", set())
+    assert "CONSTANT_COLUMN" not in codes_by_col.get("empty_col", set())
+    assert "CONSTANT_COLUMN" in codes_by_col.get("const_col", set())
+    schema_map = {c["column_name"]: c for c in m["schema"]}
+    assert schema_map["empty_col"]["semantic_type"] == "unknown"
+    empty_recs = [
+        r for r in m["cleaning_recommendations"]
+        if r.get("column") == "empty_col" or "empty_col" in (r.get("columns") or [])
+    ]
+    assert any("drop" in (r.get("type", "") + " " + r.get("recommendation", "")).lower() for r in empty_recs)
+
+
+def test_high_null_column_recommends_drop_or_flag(client, two_users):
+    a, _ = two_users
+    raw = b"code,sparse\n1,10\n2,20\n3,30\n4,\n5,\n6,\n7,\n8,\n9,\n10,\n"
+    m = _meta(client, a, _upload(client, a, raw, "sparse.csv"))
+    sparse_recs = [
+        r for r in m["cleaning_recommendations"]
+        if r.get("column") == "sparse" or "sparse" in (r.get("columns") or [])
+    ]
+    assert any(
+        "drop" in r.get("recommendation", "").lower() and "flag" in r.get("recommendation", "").lower()
+        for r in sparse_recs
+    )
+
+
+def test_unique_integer_column_is_identifier(client, two_users):
+    a, _ = two_users
+    raw = b"row_num,amount\n100,12.5\n101,15.0\n102,9.0\n103,20.0\n104,18.0\n"
+    m = _meta(client, a, _upload(client, a, raw, "uniq.csv"))
+    schema_map = {c["column_name"]: c for c in m["schema"]}
+    assert schema_map["row_num"]["semantic_type"] == "identifier"
+    assert "row_num" not in m["eda"].get("numeric_stats", {})
