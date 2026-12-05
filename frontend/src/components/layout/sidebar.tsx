@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { navigationItems } from "@/constants/navigation";
@@ -30,10 +31,12 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Logo */}
       <div className="flex h-14 items-center px-4">
         <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-          <img 
-            src="/logo.svg" 
-            alt="SAAR Logo" 
-            className={cn("h-8 object-contain transition-all", collapsed ? "w-8" : "w-auto")} 
+          <Image
+            src="/logo.svg"
+            alt="SAAR Logo"
+            width={32}
+            height={32}
+            className={cn("h-8 object-contain transition-all", collapsed ? "w-8" : "w-auto")}
           />
           {!collapsed && (
             <span className="text-base font-bold tracking-tight text-foreground">

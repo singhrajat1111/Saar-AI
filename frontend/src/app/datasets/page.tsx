@@ -14,7 +14,6 @@ import {
   FileSpreadsheet, 
   ArrowRight,
   Sparkles,
-  HelpCircle,
   Trash2,
   RotateCcw
 } from "lucide-react";
@@ -584,7 +583,7 @@ export default function DatasetsPage() {
                     
                     // Extract normality tests from the numeric profile columns
                     const normalityTests = Object.entries(numericStats)
-                      .filter(([col, stats]: [string, any]) => stats.normality)
+                      .filter(([, stats]: [string, any]) => stats.normality)
                       .map(([col, stats]: [string, any]) => ({
                         test_type: "Normality Test",
                         test_name: `Shapiro-Wilk Normality Test on '${col}'`,

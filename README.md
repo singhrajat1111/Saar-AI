@@ -1,4 +1,4 @@
-# 🚀 SAAR AI v1.1.0
+# 🚀 SAAR AI v1.2.0
 ### Discover the Essence of Your Data
 
 SAAR AI is an AI-powered data analyst that automatically validates, cleans, analyzes, and explains datasets in a single workflow.
@@ -9,10 +9,12 @@ Upload a CSV or Excel file, and SAAR generates a complete executive analytics da
 
 ## ✨ Features
 
-### 📂 Dataset Upload
-- CSV & Excel support
-- Automatic dataset registration
-- Real-time processing pipeline
+### 📂 Dataset Upload & Ingestion
+- **Supported formats:** `.csv` and `.xlsx` (single-sheet analysis per upload; multi-sheet `.xlsx` files default to the first non-empty sheet with a `MULTIPLE_SHEETS` warning and optional `sheet` selection on `/api/upload`)
+- **Delimiters & decimals:** automatic sniffing for `,`, `;`, `\t`, `|` delimiters and `.` vs `,` decimal separators
+- **Encodings:** automatic encoding detection (`utf-8`, `utf-8-sig`, `latin-1`, `cp1252`, etc.) normalized to canonical UTF-8 CSV for downstream routes
+- **Leading-zero preservation:** ZIP/postal/ID codes with leading zeros are kept as strings
+- **Automatic dataset registration** & **real-time processing pipeline**
 
 ### ✅ Intelligent Validation
 Detects:
@@ -202,11 +204,19 @@ npm run dev
 
 ## 🌐 Deployment
 
+Live demo: `https://saar-ai-azure.vercel.app`
+
 Frontend:
 - Vercel
 
 Backend:
 - Render
+
+---
+
+## 📸 Screenshots
+
+Placeholder assets directory: `docs/img/` (add `dashboard.png`, `datasets.png`, `pipeline.gif` here).
 
 ---
 
@@ -231,7 +241,7 @@ The goal is to automate the repetitive work of a data analyst while keeping resu
 
 ## 📌 Current Version
 
-**SAAR AI v1.0**
+**SAAR AI v1.2.0**
 
 ### Stable Features
 
@@ -268,13 +278,14 @@ The goal is to automate the repetitive work of a data analyst while keeping resu
 
 ## 📐 How the Quality Score Works
 
-Every dataset starts at **100** and receives deterministic deductions based on EDA findings:
+Every dataset starts at **100** (floor **10**) and receives deterministic deductions based on EDA findings:
 - **Missing values:** up to `-25` (`min(25, missing_pct * 0.5)`)
 - **Duplicate rows:** up to `-15` (`min(15, 3 + dup_pct * 0.5)`)
 - **Empty columns:** up to `-20` (`min(20, len(empty_cols) * 8)`)
 - **Constant columns:** up to `-15` (`min(15, len(constant_cols) * 4)`)
 - **Numerical outliers:** up to `-10` (`min(10, outlier_pct * 0.2)`)
-- **Multicollinearity:** deductions for highly correlated feature pairs
+- **Multicollinearity:** up to `-10` (`min(10, len(warnings) * 2)`)
+- **Sample-size reliability caps:** `UNRELIABLE` capped at `70`, `VERY_LIMITED` capped at `75`, `LIMITED` capped at `85`
 
 ---
 

@@ -7,10 +7,11 @@ import { UploadZone } from "@/features/datasets/components/upload-zone";
 import { LiveTimeline } from "@/features/dashboard/components/live-timeline";
 import { BarChart3, Database, FileText, BrainCircuit, ArrowRight } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
 import { AIExplainModal } from "@/components/ui/ai-explain-modal";
 
 export default function DashboardPage() {
-  const { isUploading, datasetResults, pendingResult, reset, datasetId } = useDatasetStore();
+  const { isUploading, datasetResults, pendingResult, reset } = useDatasetStore();
   const setDatasetResults = useDatasetStore((s) => s.setDatasetResults);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalType, setModalType] = useState<any>("executive_summary");
@@ -200,10 +201,12 @@ export default function DashboardPage() {
   return (
     <div className="mx-auto max-w-3xl py-10 animate-in fade-in duration-500">
       <div className="mb-10 text-center">
-        <img 
-          src="/logo.svg" 
-          alt="SAAR Logo" 
-          className="mx-auto h-24 mb-6 object-contain filter drop-shadow-[0_0_20px_rgba(26,115,232,0.25)] select-none"
+        <Image
+          src="/logo.svg"
+          alt="SAAR Logo"
+          width={96}
+          height={96}
+          className="mx-auto h-24 w-auto mb-6 object-contain filter drop-shadow-[0_0_20px_rgba(26,115,232,0.25)] select-none"
         />
         <h1 className="text-4xl font-semibold tracking-tight text-foreground mb-4">
           Discover the Essence of Your Data
