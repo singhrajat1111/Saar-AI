@@ -167,6 +167,17 @@ def process_dataset(file_path: str, owner: str, dataset_id: Optional[str] = None
         schema = SchemaAgent(df).execute()
         if schema["status"] == "failed":
             return _fail(dataset_id, owner, "Schema Detection")
+        for col_info in schema.get("schema", []):
+            if col_info.get("datetime_ambiguous"):
+                warnings.append({
+                    "code": "AMBIGUOUS_DATE_FORMAT",
+                    "column": col_info["column_name"],
+                    "message": (
+                        f"Dates in '{col_info['column_name']}' like 01/02/2023 are ambiguous; "
+                        f"interpreted as day/month/year ({col_info.get('datetime_format')})."
+                    ),
+                    "severity": "warning",
+                })
         broadcast_update(owner, "Schema Detection", "completed")
         
         # 3. EDA & Statistics

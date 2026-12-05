@@ -55,9 +55,20 @@ _RISKY = ("=", "+", "-", "@", "\t", "\r")
 _INTERNAL_KEYS = {"owner", "file_path", "original_path"}
 
 
+def _sanitize_json_floats(obj: Any) -> Any:
+    import math
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_floats(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_floats(v) for v in obj]
+    return obj
+
+
 def public_dataset(ds: dict) -> dict:
-    """Strip server-internal keys from dataset payloads returned to clients."""
-    return {k: v for k, v in ds.items() if k not in _INTERNAL_KEYS}
+    """Strip server-internal keys and non-finite floats from dataset payloads returned to clients."""
+    return _sanitize_json_floats({k: v for k, v in ds.items() if k not in _INTERNAL_KEYS})
 
 
 def neutralize_formulas(df: pd.DataFrame) -> pd.DataFrame:

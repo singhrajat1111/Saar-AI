@@ -170,7 +170,9 @@ class CleaningAgent:
                     elif target_type == "categorical":
                         cleaned_df[column] = cleaned_df[column].astype(str)
                     elif target_type == "datetime":
-                        cleaned_df[column] = pd.to_datetime(cleaned_df[column], errors='coerce')
+                        from app.core.ingest_helpers import parse_datetime_column
+                        parsed, _, _ = parse_datetime_column(cleaned_df[column])
+                        cleaned_df[column] = parsed if parsed is not None else pd.to_datetime(cleaned_df[column], errors="coerce")
                 except Exception as e:
                     logger.error("cast_type_failed", column=column, target_type=target_type, error=str(e))
                     
