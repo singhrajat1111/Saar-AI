@@ -216,7 +216,19 @@ Backend:
 
 ## 📸 Screenshots
 
-Placeholder assets directory: `docs/img/` (add `dashboard.png`, `datasets.png`, `pipeline.gif` here).
+Place your screenshots in `docs/img/`:
+
+- `docs/img/dashboard.png`
+- `docs/img/datasets.png`
+- `docs/img/visualize.png`
+- `docs/img/reports.png`
+
+<!-- Uncomment once images are added to docs/img/
+![Dashboard](docs/img/dashboard.png)
+![Datasets](docs/img/datasets.png)
+![Visualizations](docs/img/visualize.png)
+![Reports](docs/img/reports.png)
+-->
 
 ---
 
