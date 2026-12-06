@@ -216,19 +216,23 @@ Backend:
 
 ## 📸 Screenshots
 
-Place your screenshots in `docs/img/`:
-
-- `docs/img/dashboard.png`
-- `docs/img/datasets.png`
-- `docs/img/visualize.png`
-- `docs/img/reports.png`
-
-<!-- Uncomment once images are added to docs/img/
+### Dashboard
 ![Dashboard](docs/img/dashboard.png)
-![Datasets](docs/img/datasets.png)
-![Visualizations](docs/img/visualize.png)
-![Reports](docs/img/reports.png)
--->
+
+### Dataset & Schema Overview
+![Datasets](docs/img/dataset.png)
+
+### Exploratory Data Analysis (EDA)
+![EDA](docs/img/EDA.png)
+
+### AI Insights & Quality Score
+![Insights](docs/img/insights.png)
+
+### AI Explanations
+![Explanation](docs/img/explanation.png)
+
+### Executive Reports
+![Reports](docs/img/report%20pic%201.png)
 
 ---
 

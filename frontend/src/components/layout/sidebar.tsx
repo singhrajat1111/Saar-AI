@@ -36,6 +36,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             alt="SAAR Logo"
             width={32}
             height={32}
+            loading="eager"
             className={cn("h-8 object-contain transition-all", collapsed ? "w-8" : "w-auto")}
           />
           {!collapsed && (

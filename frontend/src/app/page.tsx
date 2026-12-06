@@ -206,6 +206,7 @@ export default function DashboardPage() {
           alt="SAAR Logo"
           width={96}
           height={96}
+          loading="eager"
           className="mx-auto h-24 w-auto mb-6 object-contain filter drop-shadow-[0_0_20px_rgba(26,115,232,0.25)] select-none"
         />
         <h1 className="text-4xl font-semibold tracking-tight text-foreground mb-4">
