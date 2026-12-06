@@ -234,3 +234,43 @@ def test_deadline_raises_job_timeout():
     Deadline(10.0).check()
     with pytest.raises(JobTimeout):
         Deadline(-0.01).check()
+
+
+# ---- Round 4 (1)
+def test_reset_reingests_xlsx_latin1_and_bom(client, two_users, two_sheet_xlsx, semicolon_latin1_csv):
+    a, _ = two_users
+    bom_csv = "\ufeffid,city,val\n1,Montréal,10\n2,Québec,20\n".encode("utf-8")
+
+    cases = [
+        ("multi.xlsx", two_sheet_xlsx),
+        ("latin1.csv", semicolon_latin1_csv),
+        ("bom.csv", bom_csv),
+    ]
+    from app.core.dataset_store import DatasetStore
+    from app.core.auth import owner_from_token
+
+    owner_id = owner_from_token(a["X-Session-Token"])
+
+    for fname, payload in cases:
+        ds = _upload(client, a, payload, fname)
+        assert _meta(client, a, ds)["status"] == "completed"
+        r_reset = client.post(f"/api/datasets/{ds}/reset", headers=a)
+        assert r_reset.status_code == 200
+        meta = _meta(client, a, ds)
+        assert meta["status"] == "completed", f"{fname} failed after reset: {meta}"
+
+        stored = DatasetStore.get_dataset(ds, owner_id)
+        with open(stored["file_path"], "rb") as fh:
+            head = fh.read(4)
+        assert not head.startswith(b"PK"), f"{fname} working copy is raw zip bytes"
+        # Working file must be valid UTF-8 text
+        with open(stored["file_path"], "r", encoding="utf-8") as fh:
+            assert fh.read(100)
+
+        assert client.get(f"/api/datasets/{ds}/preview", headers=a).status_code == 200
+        assert client.post(
+            f"/api/datasets/{ds}/clean",
+            json={"operations": [{"type": "drop_duplicates"}]},
+            headers=a,
+        ).status_code == 200
+        assert client.get(f"/api/datasets/{ds}/download?version=cleaned", headers=a).status_code == 200

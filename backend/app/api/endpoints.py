@@ -320,7 +320,7 @@ def reset_dataset(dataset_id: str, owner: str = Depends(current_owner)):
         raise HTTPException(status_code=404, detail="Dataset not found")
     with _JOBS:
         process_dataset(
-            ds["file_path"],
+            ds["original_path"],
             owner,
             dataset_id,
             use_ai=bool(ds.get("use_ai", True)),

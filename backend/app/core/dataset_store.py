@@ -199,16 +199,15 @@ class DatasetStore:
     @classmethod
     def reset_to_original(cls, dataset_id: str, owner: str) -> Optional[Dict[str, Any]]:
         """
-        Restores the working copy from the immutable original_path and clears cleaning_history.
+        Clears cleaning_history and verifies the immutable original_path exists
+        so /reset can re-ingest from original_path.
         """
         meta = cls.get_dataset(dataset_id, owner)
         if not meta:
             return None
         orig = meta.get("original_path")
-        work = meta.get("file_path")
-        if not orig or not work or not os.path.exists(orig):
+        if not orig or not os.path.exists(orig):
             return None
-        shutil.copy2(orig, work)
         cls.update_dataset(dataset_id, {"cleaning_history": []})
         return cls.get_dataset(dataset_id, owner)
 
