@@ -331,3 +331,20 @@ def test_iris_low_confidence_fallback_target():
     assert targets[0]["task"] == "Classification"
     assert targets[0].get("confidence") == "low"
     assert any("low confidence" in r.lower() for r in targets[0]["reasons"])
+
+
+# ---- Round 4 (5)
+def test_identifier_name_pattern_detected_even_with_duplicates(client, two_users):
+    a, _ = two_users
+    raw = (
+        "order_id,amount\n"
+        "1001,10.0\n"
+        "1002,20.0\n"
+        "1001,10.0\n"
+        "1003,30.0\n"
+        "1002,20.0\n"
+    ).encode("utf-8")
+    m = _meta(client, a, _upload(client, a, raw, "sales_dup.csv"))
+    schema_map = {c["column_name"]: c for c in m["schema"]}
+    assert schema_map["order_id"]["semantic_type"] == "identifier"
+    assert "order_id" not in m["eda"].get("numeric_stats", {})

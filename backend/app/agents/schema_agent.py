@@ -49,12 +49,14 @@ class SchemaAgent:
                 if set(unique_vals).issubset(b_set):
                     return "boolean"
 
-        # 3. Check for Numeric (detect unique integer identifiers first)
+        # 3. Check for Identifier by name pattern or unique integer
+        from app.agents.ml_targets import is_identifier_like
+        if is_identifier_like({"column_name": str(col)}, n_total):
+            return "identifier"
+
+        # 4. Check for Numeric
         if pd.api.types.is_numeric_dtype(dtype):
-            from app.agents.ml_targets import is_identifier_like
-            if pd.api.types.is_integer_dtype(dtype) and series.isna().sum() == 0 and n_unique == n_total and (
-                n_total > 2 or is_identifier_like({"column_name": str(col)}, n_total)
-            ):
+            if pd.api.types.is_integer_dtype(dtype) and series.isna().sum() == 0 and n_unique == n_total and n_total > 2:
                 return "identifier"
             return "numeric"
 
