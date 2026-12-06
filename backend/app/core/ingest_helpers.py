@@ -74,6 +74,7 @@ def sniff_delimiter(text_sample: str, candidates=(",", ";", "\t", "|")) -> str:
 
 _DEC_COMMA = re.compile(r"^-?\d{1,3}(?:\.\d{3})*,\d+$|^-?\d+,\d+$")
 _DEC_DOT = re.compile(r"^-?\d+\.\d+$")
+_THOUSANDS_DOT = re.compile(r"^-?\d{1,3}(?:\.\d{3})+,\d+$")
 
 
 def sniff_decimal(text_sample: str, delimiter: str) -> str:
@@ -86,6 +87,16 @@ def sniff_decimal(text_sample: str, delimiter: str) -> str:
             comma += bool(_DEC_COMMA.match(v))
             dot += bool(_DEC_DOT.match(v))
     return "," if comma and not dot else "."
+
+
+def sniff_thousands(text_sample: str, delimiter: str, decimal: str) -> str | None:
+    if decimal != "," or delimiter == ".":
+        return None
+    for row in csv.reader(text_sample.splitlines()[1:60], delimiter=delimiter):
+        for v in row:
+            if _THOUSANDS_DOT.match(v.strip()):
+                return "."
+    return None
 
 
 def leading_zero_columns(df_str: pd.DataFrame) -> list[str]:

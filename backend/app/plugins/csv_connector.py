@@ -53,7 +53,8 @@ class CSVConnector(BaseDataConnector):
 
             lz_cols: list[str] = []
             try:
-                sample_str = pd.read_csv(source, nrows=2000, dtype=str, keep_default_na=False, **kwargs)
+                str_kwargs = {k: v for k, v in kwargs.items() if k != "thousands"}
+                sample_str = pd.read_csv(source, nrows=2000, dtype=str, keep_default_na=False, **str_kwargs)
                 lz_cols = leading_zero_columns(sample_str)
             except Exception:
                 lz_cols = []

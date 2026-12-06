@@ -91,7 +91,7 @@ class ValidationAgent:
             # Gather metadata based on file type
             kwargs = {}
             if self.file_type == "csv":
-                from app.core.ingest_helpers import sniff_delimiter, sniff_decimal
+                from app.core.ingest_helpers import sniff_delimiter, sniff_decimal, sniff_thousands
 
                 encoding = self.detect_encoding()
                 logger.info("csv_encoding_detected", encoding=encoding)
@@ -99,9 +99,12 @@ class ValidationAgent:
                     text_sample = f.read(65536)
                 sep = sniff_delimiter(text_sample)
                 decimal = sniff_decimal(text_sample, sep)
+                thousands = sniff_thousands(text_sample, sep, decimal)
                 kwargs["encoding"] = encoding
                 kwargs["sep"] = sep
                 kwargs["decimal"] = decimal
+                if thousands:
+                    kwargs["thousands"] = thousands
             elif self.file_type == "xlsx" and self.sheet:
                 kwargs["sheet_name"] = self.sheet
                 

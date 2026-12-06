@@ -274,3 +274,19 @@ def test_reset_reingests_xlsx_latin1_and_bom(client, two_users, two_sheet_xlsx, 
             headers=a,
         ).status_code == 200
         assert client.get(f"/api/datasets/{ds}/download?version=cleaned", headers=a).status_code == 200
+
+
+# ---- Round 4 (2)
+def test_european_thousands_dot_parsed_as_numeric(client, two_users):
+    a, _ = two_users
+    raw = (
+        "article;prix\n"
+        "A;1.234,50\n"
+        "B;2.500,00\n"
+        "C;500,25\n"
+        "D;1.000,25\n"
+    ).encode("utf-8")
+    m = _meta(client, a, _upload(client, a, raw, "euro.csv"))
+    schema_map = {c["column_name"]: c for c in m["schema"]}
+    assert schema_map["prix"]["semantic_type"] == "numeric"
+    assert abs(m["eda"]["numeric_stats"]["prix"]["mean"] - 1308.75) < 0.01
