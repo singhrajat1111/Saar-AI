@@ -67,7 +67,28 @@ def score_target(col: dict, n_rows: int):
 
 def rank_targets(schema: list[dict], n_rows: int, top: int = 3):
     ranked = [t for c in schema if (t := score_target(c, n_rows))]
-    return sorted(ranked, key=lambda t: -t["score"])[:top]
+    if ranked:
+        return sorted(ranked, key=lambda t: -t["score"])[:top]
+    low_cats = [
+        c for c in schema
+        if c.get("semantic_type") == "categorical"
+        and 2 <= c.get("unique_values", 0) <= 10
+        and not is_identifier_like(c, n_rows)
+        and (c.get("null_percentage") or 0) <= 30
+    ]
+    if len(low_cats) == 1:
+        c = low_cats[0]
+        return [{
+            "column": c["column_name"],
+            "task": "Classification",
+            "score": 1.0,
+            "confidence": "low",
+            "reasons": [
+                f"{c.get('unique_values', 0)} classes",
+                "low confidence (only low-cardinality categorical column)",
+            ],
+        }]
+    return []
 
 
 def _usable_feature(c: dict, n_rows: int) -> bool:

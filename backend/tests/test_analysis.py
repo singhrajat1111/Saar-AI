@@ -312,3 +312,22 @@ def test_feature_columns_excludes_high_cardinality_and_high_null_categoricals():
     assert "Sex" in feats
     assert "Age" in feats
     assert "Embarked" in feats
+
+
+# ---- Round 4 (4)
+def test_iris_low_confidence_fallback_target():
+    from app.agents.ml_targets import rank_targets
+
+    iris_schema = [
+        {"column_name": "sepal_length", "semantic_type": "numeric", "unique_values": 35, "null_percentage": 0.0},
+        {"column_name": "sepal_width", "semantic_type": "numeric", "unique_values": 23, "null_percentage": 0.0},
+        {"column_name": "petal_length", "semantic_type": "numeric", "unique_values": 43, "null_percentage": 0.0},
+        {"column_name": "petal_width", "semantic_type": "numeric", "unique_values": 22, "null_percentage": 0.0},
+        {"column_name": "species", "semantic_type": "categorical", "unique_values": 3, "null_percentage": 0.0},
+    ]
+    targets = rank_targets(iris_schema, n_rows=150)
+    assert len(targets) == 1
+    assert targets[0]["column"] == "species"
+    assert targets[0]["task"] == "Classification"
+    assert targets[0].get("confidence") == "low"
+    assert any("low confidence" in r.lower() for r in targets[0]["reasons"])
