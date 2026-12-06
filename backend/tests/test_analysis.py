@@ -178,6 +178,11 @@ def test_unique_integer_column_is_identifier(client, two_users):
     assert schema_map["row_num"]["semantic_type"] == "identifier"
     assert "row_num" not in m["eda"].get("numeric_stats", {})
 
+    # 2-row integer column must not crash SchemaAgent
+    raw_2 = b"a,b\n1,2\n3,4\n"
+    m2 = _meta(client, a, _upload(client, a, raw_2, "two_rows.csv"))
+    assert m2["status"] == "completed"
+
 
 # ---- P8
 def test_rank_targets_unit_cases():

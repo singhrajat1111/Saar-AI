@@ -53,7 +53,7 @@ class SchemaAgent:
         if pd.api.types.is_numeric_dtype(dtype):
             from app.agents.ml_targets import is_identifier_like
             if pd.api.types.is_integer_dtype(dtype) and series.isna().sum() == 0 and n_unique == n_total and (
-                n_total > 2 or is_identifier_like(str(col))
+                n_total > 2 or is_identifier_like({"column_name": str(col)}, n_total)
             ):
                 return "identifier"
             return "numeric"
