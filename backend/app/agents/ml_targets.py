@@ -70,6 +70,16 @@ def rank_targets(schema: list[dict], n_rows: int, top: int = 3):
     return sorted(ranked, key=lambda t: -t["score"])[:top]
 
 
+def _usable_feature(c: dict, n_rows: int) -> bool:
+    if c.get("semantic_type") != "categorical":
+        return True
+    if (c.get("null_percentage") or 0) > 50:
+        return False
+    if n_rows > 0 and (c.get("unique_values") or 0) / n_rows > 0.5:
+        return False
+    return True
+
+
 def feature_columns(schema: list[dict], n_rows: int, exclude=()):
     excl = set(exclude)
     return [
@@ -77,5 +87,6 @@ def feature_columns(schema: list[dict], n_rows: int, exclude=()):
         for c in schema
         if c.get("semantic_type") in ("numeric", "categorical", "boolean")
         and not is_identifier_like(c, n_rows)
+        and _usable_feature(c, n_rows)
         and c["column_name"] not in excl
     ]

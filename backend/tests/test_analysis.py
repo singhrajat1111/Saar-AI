@@ -290,3 +290,25 @@ def test_european_thousands_dot_parsed_as_numeric(client, two_users):
     schema_map = {c["column_name"]: c for c in m["schema"]}
     assert schema_map["prix"]["semantic_type"] == "numeric"
     assert abs(m["eda"]["numeric_stats"]["prix"]["mean"] - 1308.75) < 0.01
+
+
+# ---- Round 4 (3)
+def test_feature_columns_excludes_high_cardinality_and_high_null_categoricals():
+    from app.agents.ml_targets import feature_columns
+
+    real_titanic_schema = [
+        {"column_name": "PassengerId", "semantic_type": "identifier", "unique_values": 891, "null_percentage": 0.0},
+        {"column_name": "Survived", "semantic_type": "boolean", "unique_values": 2, "null_percentage": 0.0},
+        {"column_name": "Sex", "semantic_type": "categorical", "unique_values": 2, "null_percentage": 0.0},
+        {"column_name": "Age", "semantic_type": "numeric", "unique_values": 88, "null_percentage": 19.87},
+        {"column_name": "Ticket", "semantic_type": "categorical", "unique_values": 681, "null_percentage": 0.0},
+        {"column_name": "Cabin", "semantic_type": "categorical", "unique_values": 147, "null_percentage": 77.1},
+        {"column_name": "Embarked", "semantic_type": "categorical", "unique_values": 3, "null_percentage": 0.22},
+    ]
+    feats = feature_columns(real_titanic_schema, n_rows=891, exclude={"Survived"})
+    assert "Ticket" not in feats
+    assert "Cabin" not in feats
+    assert "PassengerId" not in feats
+    assert "Sex" in feats
+    assert "Age" in feats
+    assert "Embarked" in feats
